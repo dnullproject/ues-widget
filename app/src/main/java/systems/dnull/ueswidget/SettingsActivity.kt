@@ -46,14 +46,14 @@ class SettingsActivity : Activity() {
         val opacity = slider("Непрозорість фону", s.bgOpacity, 0, 100, "%")
         val fg = colorField("Текст", s.fgHex)
         val muted = colorField("Другорядний текст", s.mutedHex)
-        val accent = colorField("Акцент (заголовок)", s.accentHex)
+        val accent = colorField("Акцент", s.accentHex)
         val scale = slider("Розмір тексту", s.textScale, 70, 160, "%")
         val corner = slider("Заокруглення кутів", s.corner, 0, 32, "dp")
-        val showStatus = check("Подія / «день виграно»", s.showStatus)
-        val showFooter = check("Нижній рядок: сон, кроки, звички, inbox", s.showFooter)
+        val showStatus = check("Події календаря в таймлайні, «день виграно»", s.showStatus)
+        val showFooter = check("Метрики: сон, кроки, звички, inbox", s.showFooter)
         val showSp = check("SP біля задач", s.showSp)
-        val showSystem = check("Система: алерти, uptime, помилки, Win", s.showSystem)
-        val showAgents = check("Агенти: квоти Claude/Gemini, воркери", s.showAgents)
+        val showSystem = check("Система: живлення, сервери, uptime, помилки, колодязь, бекап", s.showSystem)
+        val showAgents = check("Квоти Claude/Gemini", s.showAgents)
 
         col.addView(Button(this).apply {
             text = "Зберегти"

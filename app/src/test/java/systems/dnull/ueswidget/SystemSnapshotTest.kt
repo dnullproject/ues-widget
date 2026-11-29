@@ -54,4 +54,37 @@ class SystemSnapshotTest {
         assertFalse(s.hasSystem)
         assertFalse(s.hasAgents)
     }
+
+    @Test fun v2Fields() {
+        val s = parseSystem(
+            """{"errors":{"unresolved":4,"new_24h":3},
+            "power":{"outages":[{"start":"2026-11-29T22:00:00+02:00","end":"2026-11-30T00:00:00+02:00"},{"start":"bad","end":"x"}],
+                     "hosts":[{"name":"sirius","on":true},{"name":"win","on":false}],
+                     "ups":{"charge_pct":100,"on_battery":false}},
+            "needs_you":{"ntfy":4,"owner_tasks":0,"agents_waiting":1},
+            "backup":{"last_success_at":"2026-11-29T06:00:00Z","failed":false},
+            "quota":[{"pool":"claude","window":"5h","used_pct":4,"state":"ok","resets_in":"1h","resets_at":"2026-11-29T12:00:00Z"}]}"""
+        )
+        assertEquals(3, s.errorsNew24h)
+        assertEquals(4, s.errors)
+        val p = s.power!!
+        assertEquals(1, p.outages.size)
+        assertEquals(java.time.Instant.parse("2026-11-29T20:00:00Z").toEpochMilli(), p.outages[0].startMs)
+        assertEquals(listOf(SystemSnapshot.Host("sirius", true), SystemSnapshot.Host("win", false)), p.hosts)
+        assertEquals(SystemSnapshot.Ups(100, false), p.ups)
+        assertEquals(SystemSnapshot.NeedsYou(4, 0, 1), s.needsYou)
+        assertTrue(s.needsYou!!.any)
+        assertEquals(java.time.Instant.parse("2026-11-29T06:00:00Z").toEpochMilli(), s.backup!!.lastSuccessAtMs)
+        assertEquals(java.time.Instant.parse("2026-11-29T12:00:00Z").toEpochMilli(), s.quota[0].resetsAtMs)
+        assertEquals("1h", s.quota[0].resetsIn)
+    }
+
+    @Test fun v2FieldsAbsentOrNull() {
+        val s = parseSystem("""{"power":null,"needs_you":null,"backup":null,"errors":{"unresolved":2}}""")
+        assertNull(s.power)
+        assertNull(s.needsYou)
+        assertNull(s.backup)
+        assertNull(s.errorsNew24h)
+        assertEquals(2, s.errors)
+    }
 }
