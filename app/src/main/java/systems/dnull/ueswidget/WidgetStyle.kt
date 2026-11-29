@@ -6,13 +6,13 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.sp
 import androidx.glance.unit.ColorProvider
 
-/** User-tunable look of the widget; defaults are the dashboard's Dracula theme. */
+/** User-tunable look of the widget; defaults are the monochrome v2 look. */
 data class WidgetStyle(
-    val bgHex: String = "#282A36",
-    val bgOpacity: Int = 94,
-    val fgHex: String = "#F8F8F2",
-    val mutedHex: String = "#6272A4",
-    val accentHex: String = "#BD93F9",
+    val bgHex: String = "#000000",
+    val bgOpacity: Int = 100,
+    val fgHex: String = "#FFFFFF",
+    val mutedHex: String = "#8E8E93",
+    val accentHex: String = "#5FA39B",
     val textScale: Int = 100,
     val corner: Int = 16,
     val showStatus: Boolean = true,
@@ -29,7 +29,7 @@ data class WidgetStyle(
 
     fun save(c: Context) {
         prefs(c).edit()
-            .putString("bg", bgHex).putInt("bg_opacity", bgOpacity).putString("fg", fgHex)
+            .putInt("look", LOOK).putString("bg", bgHex).putInt("bg_opacity", bgOpacity).putString("fg", fgHex)
             .putString("muted", mutedHex).putString("accent", accentHex).putInt("text_scale", textScale)
             .putInt("corner", corner).putBoolean("show_status", showStatus)
             .putBoolean("show_footer", showFooter).putBoolean("show_sp", showSp)
@@ -38,17 +38,21 @@ data class WidgetStyle(
     }
 
     companion object {
+        // Bumped with a redesign: colours saved under an older look are ignored once, so the new default look shows.
+        private const val LOOK = 2
+
         private fun prefs(c: Context) = c.getSharedPreferences("ues_widget_style", Context.MODE_PRIVATE)
 
         fun load(c: Context): WidgetStyle {
             val p = prefs(c)
             val d = WidgetStyle()
+            val colours = p.getInt("look", 1) >= LOOK
             return WidgetStyle(
-                bgHex = p.getString("bg", null) ?: d.bgHex,
-                bgOpacity = p.getInt("bg_opacity", d.bgOpacity),
-                fgHex = p.getString("fg", null) ?: d.fgHex,
-                mutedHex = p.getString("muted", null) ?: d.mutedHex,
-                accentHex = p.getString("accent", null) ?: d.accentHex,
+                bgHex = p.getString("bg", null)?.takeIf { colours } ?: d.bgHex,
+                bgOpacity = if (colours) p.getInt("bg_opacity", d.bgOpacity) else d.bgOpacity,
+                fgHex = p.getString("fg", null)?.takeIf { colours } ?: d.fgHex,
+                mutedHex = p.getString("muted", null)?.takeIf { colours } ?: d.mutedHex,
+                accentHex = p.getString("accent", null)?.takeIf { colours } ?: d.accentHex,
                 textScale = p.getInt("text_scale", d.textScale),
                 corner = p.getInt("corner", d.corner),
                 showStatus = p.getBoolean("show_status", d.showStatus),

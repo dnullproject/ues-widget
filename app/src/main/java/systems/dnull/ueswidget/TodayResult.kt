@@ -14,6 +14,9 @@ data class TodayItem(
     val sp: Int = 0,
 )
 
+/** A calendar event of today; [start]/[end] are local HH:mm. */
+data class TodayEvent(val start: String, val end: String?, val title: String, val allDay: Boolean)
+
 data class NextEvent(val time: String, val title: String)
 
 data class TodayResult(
@@ -22,6 +25,7 @@ data class TodayResult(
     val won: Boolean = false,
     val nextEvent: NextEvent? = null,
     val bbLevel: Int? = null,
+    val events: List<TodayEvent> = emptyList(),
 ) {
     val done get() = items.count { it.status == "done" }
 }
@@ -54,7 +58,14 @@ fun parseToday(json: String, zone: ZoneId = ZoneId.systemDefault()): TodayResult
     val next = root.optJSONObject("next_event")?.let { e ->
         e.str("start")?.let { NextEvent(localHm(it, zone), e.optString("title")) }
     }
+    val events = root.optJSONArray("events").let { a ->
+        (0 until (a?.length() ?: 0)).mapNotNull { a!!.optJSONObject(it) }.mapNotNull { e ->
+            val start = e.str("start") ?: return@mapNotNull null
+            TodayEvent(localHm(start, zone), e.str("end")?.let { localHm(it, zone) }, e.optString("title"), e.optBoolean("all_day", false))
+        }
+    }
     return TodayResult(
+        events = events,
         items = items,
         won = plan.optString("status") == "won",
         nextEvent = next,

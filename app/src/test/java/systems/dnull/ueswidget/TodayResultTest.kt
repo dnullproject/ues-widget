@@ -33,6 +33,20 @@ class TodayResultTest {
         assertFalse(r.won)
     }
 
+    @Test fun events() {
+        val r = parseToday(
+            """{"plan":{"status":"active","items":[]},"events":[
+              {"start":"2026-10-29T14:30:00+00:00","end":"2026-10-29T15:00:00+00:00","title":"Dentist","all_day":false},
+              {"start":"2026-10-29","end":null,"title":"Holiday","all_day":true},
+              {"start":null,"title":"broken"}]}""",
+            kyiv,
+        )
+        assertEquals(TodayEvent("16:30", "17:00", "Dentist", false), r.events[0])
+        assertTrue(r.events[1].allDay)
+        assertEquals(2, r.events.size)
+        assertTrue(parseToday("""{"plan":{"status":"active","items":[]}}""", kyiv).events.isEmpty())
+    }
+
     @Test fun wonAndEmpty() {
         val r = parseToday("""{"plan":{"day":"2026-10-29","status":"won","items":[]},"next_event":null,"bb":null}""")
         assertNull(r.error)
