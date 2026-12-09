@@ -18,6 +18,7 @@ const BEZEL_R = 188; // radii match the mockup; only x/y positions shift by its 
 const EVC = [0x9a7cff, 0xc9b8ff, 0x7c5cff, 0xb9a4ff, 0x8f74ff]; // event colours by index
 const AMBER = 0xffb44a;
 const RED = 0xff5a6a;
+const OFS = [[-2, 0], [2, 0], [0, -2], [0, 2], [-2, -2], [2, -2], [-2, 2], [2, 2]]; // always-on outline offsets
 const DAYS = ["пн", "вт", "ср", "чт", "пт", "сб", "нд"];
 
 // Colours that change at night: hours, minutes, colon, today pill.
@@ -34,6 +35,7 @@ class AuroraView extends WatchUi.WatchFace {
     private var _dim as Boolean = false; // UES drawings dimmed: phone away or data hours old
     private var _labs as Array<Array<Float> > = []; // ring label spans (clock degrees), kept clear of precipitation dots
     private var _card as Graphics.FontType = Graphics.FONT_SMALL;
+    private var _scell as Number = 0; // same for the always-on font
     private var _cell as Number = 0; // widest digit of the big font, so digits never jump
     private var _big as Graphics.FontType = Graphics.FONT_NUMBER_THAI_HOT;
     private var _mid as Graphics.FontType = Graphics.FONT_LARGE;
@@ -51,9 +53,10 @@ class AuroraView extends WatchUi.WatchFace {
         _card = font(23);
         _small = font(22);
         _small2 = font(20);
-        _sleepFont = font(100);
+        _sleepFont = font(150);
         for (var i = 0; i < 10; i++) {
             _cell = Math.max(_cell, dc.getTextWidthInPixels(i.toString(), _big));
+            _scell = Math.max(_scell, dc.getTextWidthInPixels(i.toString(), _sleepFont));
         }
     }
 
@@ -138,10 +141,14 @@ class AuroraView extends WatchUi.WatchFace {
 
     // Arc on the screen centre, clock degrees clockwise from 12; nothing when it rounds to under a degree.
     private function arc(dc as Dc, cx as Number, r as Numeric, a0 as Float or Number, a1 as Float or Number) as Void {
+        arcAt(dc, cx, cx, r, a0, a1);
+    }
+
+    private function arcAt(dc as Dc, x as Number, y as Number, r as Numeric, a0 as Float or Number, a1 as Float or Number) as Void {
         var s = Math.round(90 - a0 - 360 * Math.floor((90 - a0) / 360)).toNumber() % 360;
         var e = Math.round(90 - a1 - 360 * Math.floor((90 - a1) / 360)).toNumber() % 360;
         if (s != e) { // equal start and end would draw a full circle
-            dc.drawArc(cx, cx, r, Graphics.ARC_CLOCKWISE, s, e);
+            dc.drawArc(x, y, r, Graphics.ARC_CLOCKWISE, s, e);
         }
     }
 
@@ -674,13 +681,69 @@ class AuroraView extends WatchUi.WatchFace {
         dc.fillRectangle(cx - 12, 385, ((pct / 100.0) * 22).toNumber(), 9);
     }
 
-    // Always-on: time only, dim, shifted a little every minute against burn-in.
+    // Always-on: outlined time, down-host arcs, habit dots and one task line, all dim and from the cached data only.
+    // Shifted a little every minute against burn-in. Few lit pixels: outlines, no fills bigger than the habit dots.
     private function drawSleep(dc as Dc, t as System.ClockTime) as Void {
         var cx = dc.getWidth() / 2;
         var dx = ((t.min % 5) - 2) * 3;
         var dy = ((t.min % 3) - 1) * 3;
+        _ues.refresh(); // storage read only, once a minute in sleep
+        var d = _ues.data;
+        if (dc has :setAntiAlias) {
+            dc.setAntiAlias(true);
+        }
+        if (d != null) {
+            var hs = d["hosts"];
+            dc.setPenWidth(5);
+            dc.setColor(0x80303a, Graphics.COLOR_TRANSPARENT);
+            for (var k = 0; hs instanceof Array && k < hs.size() && k < 12; k++) {
+                if ((hs[k] as Array)[1].equals("down")) {
+                    arcAt(dc, cx + dx, cx + dy, 223, k * 30 - 11, k * 30 + 11);
+                }
+            }
+        }
+        // time: outline = grey text at 8 offsets, then black text over it
+        var base = 252 + dy;
+        var s = hour12(t.hour).format("%02d") + t.min.format("%02d");
+        var gap = 17;
+        for (var pass = 0; pass < 2; pass++) {
+            for (var i = 0; i < 4; i++) {
+                var x = cx + dx + (i < 2 ? -gap - _scell * (1.5 - i) : gap + _scell * (i - 2 + 0.5));
+                var ch = s.substring(i, i + 1);
+                if (pass == 0) {
+                    dc.setColor(0x6b7a86, Graphics.COLOR_TRANSPARENT);
+                    for (var o = 0; o < 8; o++) {
+                        txt(dc, x.toNumber() + OFS[o][0], base + OFS[o][1], _sleepFont, ch, Graphics.TEXT_JUSTIFY_CENTER);
+                    }
+                } else {
+                    dc.setColor(Graphics.COLOR_BLACK, Graphics.COLOR_TRANSPARENT);
+                    txt(dc, x.toNumber(), base, _sleepFont, ch, Graphics.TEXT_JUSTIFY_CENTER);
+                }
+            }
+        }
+        dc.setPenWidth(2);
         dc.setColor(0x6b7a86, Graphics.COLOR_TRANSPARENT);
-        dc.drawText(cx + dx, cx + dy, _sleepFont, hour12(t.hour).format("%02d") + ":" + t.min.format("%02d"), Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER);
+        dc.drawCircle(cx + dx, base - 33, 5);
+        dc.drawCircle(cx + dx, base - 66, 5);
+        if (d == null) { return; }
+        var hab = habits();
+        for (var k = 0; hab >= 0 && k < 5; k++) {
+            var hx = cx + dx + (k - 2) * 20;
+            if (k < hab) {
+                dc.setColor(0x4a3d80, Graphics.COLOR_TRANSPARENT);
+                dc.fillCircle(hx, 290 + dy, 6);
+            } else {
+                dc.setColor(0x6b7a86, Graphics.COLOR_TRANSPARENT);
+                dc.drawCircle(hx, 290 + dy, 6);
+            }
+        }
+        var f = d["focus"];
+        var nx = d["next"];
+        var task = f instanceof Dictionary ? f["t"] : (nx instanceof Dictionary ? nx["t"] : null);
+        if (task instanceof String) {
+            dc.setColor(0x6b7a86, Graphics.COLOR_TRANSPARENT);
+            txt(dc, cx + dx, 335 + dy, _small2, fit(dc, task, _small2, 280), Graphics.TEXT_JUSTIFY_CENTER);
+        }
     }
 
     // Hour in the user's 12/24 h setting.

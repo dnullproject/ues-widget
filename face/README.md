@@ -9,7 +9,7 @@ Connect IQ watch face for the Garmin Fenix 8 AMOLED 47/51 mm (`fenix847mm`, 454x
   rain is likely), 12-hour bezel ring with hour dots, a "now" triangle and precipitation dots (snow/rain colour).
 - Body Battery, heart rate, steps. `--` when a value is not available.
 - Seconds dot on the bezel while the watch is awake; night palette between sunset and sunrise (17:00-07:00 when no weather
-  location is known); minimal always-on mode (dim time only, shifted every minute).
+  location is known); always-on mode (0.4.0: outlined time, down-host arcs, habit dots, current/next task from cached data only, shifted every minute).
 
 ## Alpha 2: UES data
 
