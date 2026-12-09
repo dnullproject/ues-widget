@@ -42,6 +42,7 @@ class AuroraView extends WatchUi.WatchFace {
     private var _small as Graphics.FontType = Graphics.FONT_XTINY;
     private var _small2 as Graphics.FontType = Graphics.FONT_XTINY;
     private var _sleepFont as Graphics.FontType = Graphics.FONT_LARGE;
+    private var _sleepTask as Graphics.FontType = Graphics.FONT_SMALL;
 
     function initialize() {
         WatchFace.initialize();
@@ -49,11 +50,12 @@ class AuroraView extends WatchUi.WatchFace {
 
     function onLayout(dc as Dc) as Void {
         _big = font(164);
-        _mid = font(42);
-        _card = font(23);
-        _small = font(22);
-        _small2 = font(20);
-        _sleepFont = font(150);
+        _mid = font(45);
+        _card = font(26);
+        _small = font(25);
+        _small2 = font(23);
+        _sleepFont = font(190);
+        _sleepTask = font(26);
         for (var i = 0; i < 10; i++) {
             _cell = Math.max(_cell, dc.getTextWidthInPixels(i.toString(), _big));
             _scell = Math.max(_scell, dc.getTextWidthInPixels(i.toString(), _sleepFont));
@@ -171,6 +173,43 @@ class AuroraView extends WatchUi.WatchFace {
         if (dc.getTextWidthInPixels(s, f) <= w) { return s; }
         while (n > 1 && dc.getTextWidthInPixels(s.substring(0, n) + "…", f) > w) { n--; }
         return s.substring(0, n) + "…";
+    }
+
+    // Usable horizontal chord width at y inside a circle of radius r centred at cx.
+    private function chord(y as Number, cx as Number, r as Number) as Number {
+        var dy = y - cx;
+        if (dy * dy >= r * r) { return 0; }
+        return (2 * Math.sqrt(r * r - dy * dy)).toNumber();
+    }
+
+    // Word-wrap s into at most 2 lines fitting w1 and w2; ellipsize the 2nd line only if needed.
+    private function wrapTwo(dc as Dc, s as String, f as Graphics.FontType, w1 as Number, w2 as Number) as Array<String> {
+        if (dc.getTextWidthInPixels(s, f) <= w1) { return [s]; }
+        var n = s.length();
+        var brk = -1;
+        for (var i = 1; i <= n; i++) {
+            if (i < n && !s.substring(i, i + 1).equals(" ")) { continue; }
+            if (dc.getTextWidthInPixels(s.substring(0, i), f) <= w1) {
+                brk = i;
+            } else {
+                break;
+            }
+        }
+        var l1 = "";
+        var rest = "";
+        if (brk > 0) {
+            l1 = s.substring(0, brk);
+            var start = brk;
+            while (start < n && s.substring(start, start + 1).equals(" ")) { start++; }
+            rest = start < n ? s.substring(start, n) : "";
+        } else {
+            var k = n;
+            while (k > 1 && dc.getTextWidthInPixels(s.substring(0, k), f) > w1) { k--; }
+            l1 = s.substring(0, k);
+            rest = s.substring(k, n);
+        }
+        if (rest.length() == 0) { return [l1]; }
+        return [l1, fit(dc, rest, f, w2)];
     }
 
     // Everything fed by UES: event ring, host arcs, top row, cards. Habits and the week underline sit in drawMetrics / drawWeek.
@@ -302,7 +341,7 @@ class AuroraView extends WatchUi.WatchFace {
             var w = 9 + uw + 6 + 10 + 6 + aw + 9;
             var x = cx - w / 2;
             dc.setColor(RED, Graphics.COLOR_TRANSPARENT);
-            dc.fillRoundedRectangle(x, ty - 19, w, 25, 12);
+            dc.fillRoundedRectangle(x, ty - 21, w, 28, 13);
             dc.setColor(0x1a0004, Graphics.COLOR_TRANSPARENT);
             txt(dc, x + 9, ty - 1, _small2, "UES", Graphics.TEXT_JUSTIFY_LEFT);
             var xx = x + 9 + uw + 6;
@@ -410,7 +449,7 @@ class AuroraView extends WatchUi.WatchFace {
             dc.fillPolygon([[x + 18, 300], [x + 25, 306], [x + 18, 312]] as Array<[Numeric, Numeric]>);
             tx = x + 31;
         }
-        txt(dc, tx, 315, _card, fit(dc, name, _card, 134 - (tx - x)), Graphics.TEXT_JUSTIFY_LEFT);
+        txt(dc, tx, 313, _card, fit(dc, name, _card, 134 - (tx - x)), Graphics.TEXT_JUSTIFY_LEFT);
         if (p != null) {
             dc.setColor(dimmed(0x1d2a33), Graphics.COLOR_TRANSPARENT);
             dc.fillRoundedRectangle(x + 10, 319, 120, 5, 2);
@@ -610,7 +649,7 @@ class AuroraView extends WatchUi.WatchFace {
         var pl = plan();
         var vals = [bb != null ? bb.toString() : "--", hr != null ? hr.toString() : "--", steps(), pl != null ? pl[0] + "/" + pl[1] : ""];
         var hab = habits();
-        var gap = 18;
+        var gap = 14;
         var w = new [4] as Array<Number>;
         var total = 2 * gap;
         for (var i = 0; i < 3; i++) {
@@ -665,15 +704,12 @@ class AuroraView extends WatchUi.WatchFace {
         var pal = _night ? NIGHT_PAL : DAY_PAL;
         var h = hour12(t.hour);
         var s = h.format("%02d") + t.min.format("%02d");
-        var gap = 17; // half the colon column
+        var gap = 12;
         for (var i = 0; i < 4; i++) {
             var x = cx + (i < 2 ? -gap - _cell * (1.5 - i) : gap + _cell * (i - 2 + 0.5));
             dc.setColor(pal[i < 2 ? 0 : 1], Graphics.COLOR_TRANSPARENT);
             txt(dc, x.toNumber(), 277, _big, s.substring(i, i + 1), Graphics.TEXT_JUSTIFY_CENTER);
         }
-        dc.setColor(pal[2], Graphics.COLOR_TRANSPARENT);
-        dc.fillCircle(cx, 277 - 36, 6);
-        dc.fillCircle(cx, 277 - 72, 6);
     }
 
     private function drawWeek(dc as Dc, cx as Number) as Void {
@@ -681,10 +717,10 @@ class AuroraView extends WatchUi.WatchFace {
         var info = Gregorian.info(Time.now(), Time.FORMAT_SHORT);
         var today = (info.day_of_week + 5) % 7; // Monday first
         for (var i = 0; i < 7; i++) {
-            var x = cx + (i - 3) * 30;
+            var x = cx + (i - 3) * 32;
             if (i == today) {
                 dc.setColor(pal[3], Graphics.COLOR_TRANSPARENT);
-                dc.fillRoundedRectangle(x - 14, 340, 28, 26, 7);
+                dc.fillRoundedRectangle(x - 15, 339, 30, 28, 7);
                 dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
                 txt(dc, x, 361, _small, info.day.toString(), Graphics.TEXT_JUSTIFY_CENTER);
             } else {
@@ -695,7 +731,7 @@ class AuroraView extends WatchUi.WatchFace {
             if (wk instanceof Array && i < wk.size() && (wk[i] instanceof Number || wk[i] instanceof Float)) {
                 var wd = (24 * Math.min((wk[i] as Numeric) / 6.0, 1.0)).toNumber();
                 dc.setColor(dimmed(i < today ? 0x4d4080 : 0x9a7cff), Graphics.COLOR_TRANSPARENT);
-                dc.fillRoundedRectangle(x - wd / 2, 369, wd, 4, 1);
+                dc.fillRoundedRectangle(x - wd / 2, 370, wd, 4, 1);
             }
         }
     }
@@ -733,9 +769,9 @@ class AuroraView extends WatchUi.WatchFace {
             }
         }
         // time: outline = grey text at 8 offsets, then black text over it
-        var base = 252 + dy;
+        var base = 276 + dy;
         var s = hour12(t.hour).format("%02d") + t.min.format("%02d");
-        var gap = 17;
+        var gap = 14;
         for (var pass = 0; pass < 2; pass++) {
             for (var i = 0; i < 4; i++) {
                 var x = cx + dx + (i < 2 ? -gap - _scell * (1.5 - i) : gap + _scell * (i - 2 + 0.5));
@@ -753,26 +789,35 @@ class AuroraView extends WatchUi.WatchFace {
         }
         dc.setPenWidth(2);
         dc.setColor(0x6b7a86, Graphics.COLOR_TRANSPARENT);
-        dc.drawCircle(cx + dx, base - 33, 5);
-        dc.drawCircle(cx + dx, base - 66, 5);
+        dc.drawCircle(cx + dx, base - 42, 5);
+        dc.drawCircle(cx + dx, base - 84, 5);
         if (d == null) { return; }
         var hab = habits();
         for (var k = 0; hab >= 0 && k < 5; k++) {
             var hx = cx + dx + (k - 2) * 20;
             if (k < hab) {
                 dc.setColor(0x4a3d80, Graphics.COLOR_TRANSPARENT);
-                dc.fillCircle(hx, 290 + dy, 6);
+                dc.fillCircle(hx, 112 + dy, 6);
             } else {
                 dc.setColor(0x6b7a86, Graphics.COLOR_TRANSPARENT);
-                dc.drawCircle(hx, 290 + dy, 6);
+                dc.drawCircle(hx, 112 + dy, 6);
             }
         }
         var f = d["focus"];
         var nx = d["next"];
         var task = f instanceof Dictionary ? f["t"] : (nx instanceof Dictionary ? nx["t"] : null);
         if (task instanceof String) {
+            var y1 = 322 + dy;
+            var y2 = 352 + dy;
+            var pad = 2 * (dx < 0 ? -dx : dx);
+            var w1 = chord(y1, cx, 206) - pad;
+            var w2 = chord(y2, cx, 206) - pad;
+            var lines = wrapTwo(dc, task, _sleepTask, w1, w2);
             dc.setColor(0x6b7a86, Graphics.COLOR_TRANSPARENT);
-            txt(dc, cx + dx, 335 + dy, _small2, fit(dc, task, _small2, 280), Graphics.TEXT_JUSTIFY_CENTER);
+            txt(dc, cx + dx, y1, _sleepTask, lines[0], Graphics.TEXT_JUSTIFY_CENTER);
+            if (lines.size() > 1) {
+                txt(dc, cx + dx, y2, _sleepTask, lines[1], Graphics.TEXT_JUSTIFY_CENTER);
+            }
         }
     }
 
