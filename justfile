@@ -15,6 +15,10 @@ face-prg:
 face-prg-personal:
     fnox exec -- face/build.sh
 
+# Package the watch face as aurora.iq for a Connect IQ Store beta upload (no API key inside)
+face-iq:
+    face/package.sh
+
 # Build the watch face and screenshot it in the headless simulator: just face-shot [out.png] [wait seconds]
 face-shot out='face/bin/shot.png' wait='20': face-prg
     sim/shot.sh face/bin/aurora.prg {{out}} fenix847mm {{wait}}
