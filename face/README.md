@@ -30,3 +30,10 @@ just face-shot face/bin/shot.png 20   # headless simulator screenshot
 
 Sideload: copy `face/bin/aurora.prg` to `GARMIN/APPS/` on the watch, then pick "Aurora" as the watch face.
 Fonts: vector face `RobotoCondensedBold` (falls back to `RobotoRegular`, then a built-in font).
+
+## Connect IQ Store beta (no key in the build)
+
+`just face-iq` packages `face/bin/aurora.iq`, signed with the persistent developer key (`CIQ_DEVELOPER_KEY_B64`
+GitHub secret, or `~/.Garmin/keys/aurora_developer_key.der` on the agent VM). Every Store version must use that same key
+and a higher `version=` in `manifest.xml`. Upload it as a beta app in the Connect IQ developer dashboard; then the UES API
+key and URL are set per watch in Garmin Connect (watch face settings), so the `.iq` and GitHub releases never contain it.
