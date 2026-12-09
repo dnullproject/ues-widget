@@ -14,7 +14,7 @@ const FACE = "RobotoCondensedBold";
 const WARM = 0xffd9a0;
 const COLD = 0x9fd8ff;
 const GREY = 0xaab4be;
-const BEZEL_R = 165; // mockup radius 188, device = mockup - 23 px margin
+const BEZEL_R = 188; // radii match the mockup; only x/y positions shift by its 23 px margin
 const DAYS = ["пн", "вт", "ср", "чт", "пт", "сб", "нд"];
 
 // Colours that change at night: hours, minutes, colon, today pill.
@@ -149,7 +149,7 @@ class AuroraView extends WatchUi.WatchFace {
             var h = Gregorian.info(ft, Time.FORMAT_SHORT).hour;
             var temp = hf[i].temperature;
             dc.setColor(temp != null && temp <= 0 ? 0xe6f2ff : 0x7fd6ff, Graphics.COLOR_TRANSPARENT);
-            var d = pos(cx, 199, ((h % 12) + 0.5) * 30);
+            var d = pos(cx, 222, ((h % 12) + 0.5) * 30);
             dc.fillCircle(d[0], d[1], 1.5 + p * 0.045);
         }
     }
@@ -313,10 +313,7 @@ class AuroraView extends WatchUi.WatchFace {
 
     private function drawTime(dc as Dc, cx as Number, t as System.ClockTime) as Void {
         var pal = _night ? NIGHT_PAL : DAY_PAL;
-        var h = t.hour;
-        if (!System.getDeviceSettings().is24Hour) {
-            h = h % 12 == 0 ? 12 : h % 12;
-        }
+        var h = hour12(t.hour);
         var s = h.format("%02d") + t.min.format("%02d");
         var gap = 17; // half the colon column
         for (var i = 0; i < 4; i++) {
@@ -361,6 +358,11 @@ class AuroraView extends WatchUi.WatchFace {
         var dx = ((t.min % 5) - 2) * 3;
         var dy = ((t.min % 3) - 1) * 3;
         dc.setColor(0x6b7a86, Graphics.COLOR_TRANSPARENT);
-        dc.drawText(cx + dx, cx + dy, _sleepFont, t.hour.format("%02d") + ":" + t.min.format("%02d"), Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER);
+        dc.drawText(cx + dx, cx + dy, _sleepFont, hour12(t.hour).format("%02d") + ":" + t.min.format("%02d"), Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER);
+    }
+
+    // Hour in the user's 12/24 h setting.
+    private function hour12(h as Number) as Number {
+        return System.getDeviceSettings().is24Hour ? h : (h % 12 == 0 ? 12 : h % 12);
     }
 }
