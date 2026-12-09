@@ -1,0 +1,4 @@
+<fonts>
+    <font id="TimeAwake" filename="martian_awake.fnt" antialias="true"/>
+    <font id="TimeAod" filename="martian_aod.fnt" antialias="true"/>
+</fonts>
