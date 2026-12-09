@@ -245,24 +245,51 @@ class AuroraView extends WatchUi.WatchFace {
         }
     }
 
-    // 12 slots at k*30 degrees on the outer edge: dark slot, uptime share drawn on it.
+    // 12 slots at k*30 degrees on the outer edge: dark slot background, one segment per group member
+    // (0.5.0 "groups"); old servers send "hosts" (uptime share) instead.
     private function drawHosts(dc as Dc, cx as Number, d as Dictionary) as Void {
+        var gs = d["groups"];
         var hs = d["hosts"];
-        for (var k = 0; hs instanceof Array && k < hs.size() && k < 12; k++) {
-            var h = hs[k] as Array;
-            var st = h[1] as String;
-            var a0 = k * 30 - 11;
+        for (var k = 0; k < 12; k++) {
             dc.setPenWidth(5);
             dc.setColor(dimmed(0x1c2329), Graphics.COLOR_TRANSPARENT);
-            arc(dc, cx, 223, a0, a0 + 22);
-            var up = st.equals("up");
-            if (up || st.equals("down")) {
-                dc.setPenWidth(up ? 5 : 7);
-                dc.setColor(dimmed(up ? 0x38414a : RED), Graphics.COLOR_TRANSPARENT);
-                arc(dc, cx, 223, a0, a0 + 22 * (h[2] as Numeric) / 100.0);
+            var a0 = k * 30 - 11;
+            if (gs instanceof Array) {
+                if (k >= gs.size()) { break; }
+                arc(dc, cx, 223, a0, a0 + 22);
+                drawGroup(dc, cx, cx, k, gs[k], false);
+            } else {
+                if (!(hs instanceof Array) || k >= hs.size()) { break; }
+                var h = hs[k] as Array;
+                var st = h[1] as String;
+                arc(dc, cx, 223, a0, a0 + 22);
+                var up = st.equals("up");
+                if (up || st.equals("down")) {
+                    dc.setPenWidth(up ? 5 : 7);
+                    dc.setColor(dimmed(up ? 0x38414a : RED), Graphics.COLOR_TRANSPARENT);
+                    arc(dc, cx, 223, a0, a0 + 22 * (h[2] as Numeric) / 100.0);
+                }
             }
         }
         dc.setPenWidth(1);
+    }
+
+    // One slot ["name", [member states]] as equal segments; states 1 up, 0 down, 2 off on purpose (left dark), 3 unknown.
+    // aod: only the down members, dim red, centred on (x, y) so the burn-in shift applies.
+    private function drawGroup(dc as Dc, x as Number, y as Number, k as Number, g as Object, aod as Boolean) as Void {
+        var ms = g instanceof Array && g.size() > 1 ? g[1] : null;
+        if (!(ms instanceof Array) || ms.size() == 0) { return; }
+        var n = ms.size();
+        var gap = Math.min(1.2, 5.0 / n); // shortcut: arcs round to whole degrees, so 15+ members per slot blur into one
+        var seg = (22 - gap * (n - 1)) / n;
+        for (var i = 0; i < n; i++) {
+            var st = ms[i];
+            if (aod ? st != 0 : (st != 0 && st != 1 && st != 3)) { continue; }
+            var a0 = k * 30 - 11 + i * (seg + gap);
+            dc.setPenWidth(st == 0 && !aod ? 7 : 5);
+            dc.setColor(aod ? 0x80303a : dimmed(st == 0 ? RED : (st == 1 ? 0x38414a : 0x22282e)), Graphics.COLOR_TRANSPARENT);
+            arcAt(dc, x, y, 223, a0, a0 + seg);
+        }
     }
 
     // Top row: counters (alerts, inbox, owner), or a red pill when UES is down, or a crossed phone.
@@ -693,11 +720,14 @@ class AuroraView extends WatchUi.WatchFace {
             dc.setAntiAlias(true);
         }
         if (d != null) {
+            var gs = d["groups"];
             var hs = d["hosts"];
             dc.setPenWidth(5);
             dc.setColor(0x80303a, Graphics.COLOR_TRANSPARENT);
-            for (var k = 0; hs instanceof Array && k < hs.size() && k < 12; k++) {
-                if ((hs[k] as Array)[1].equals("down")) {
+            for (var k = 0; k < 12; k++) {
+                if (gs instanceof Array) {
+                    if (k < gs.size()) { drawGroup(dc, cx + dx, cx + dy, k, gs[k], true); }
+                } else if (hs instanceof Array && k < hs.size() && (hs[k] as Array)[1].equals("down")) {
                     arcAt(dc, cx + dx, cx + dy, 223, k * 30 - 11, k * 30 + 11);
                 }
             }

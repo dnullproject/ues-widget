@@ -9,13 +9,13 @@ Connect IQ watch face for the Garmin Fenix 8 AMOLED 47/51 mm (`fenix847mm`, 454x
   rain is likely), 12-hour bezel ring with hour dots, a "now" triangle and precipitation dots (snow/rain colour).
 - Body Battery, heart rate, steps. `--` when a value is not available.
 - Seconds dot on the bezel while the watch is awake; night palette between sunset and sunrise (17:00-07:00 when no weather
-  location is known); always-on mode (0.4.0: outlined time, down-host arcs, habit dots, current/next task from cached data only, shifted every minute).
+  location is known); always-on mode (0.4.0: outlined time, down-member arcs, habit dots, current/next task from cached data only, shifted every minute).
 
 ## Alpha 2: UES data
 
 A background service (every 5 min) GETs `<baseUrl>/api/watch/face?tz=Europe/Kyiv` with the `X-API-Key` header and stores the JSON in
 `Application.Storage` (`wf`, `wfAt`, `wfCode`); `UesData` turns that into a state (ok / stale-ues / phone / none). Drawn from it:
-event ring with start-time labels, outage, host uptime arcs, alerts/inbox/owner counters, focus + event cards, habit dots,
+event ring with start-time labels, outage, host-group arcs (0.5.0: `groups`, one segment per member: up quiet, down red, unknown barely visible, off-on-purpose dark; old `hosts` uptime arcs when the key is absent), alerts/inbox/owner counters, focus + event cards, habit dots,
 week-load underline. 0.3.0 adds today's plan: a `plan` [done, total] counter in the metrics row and, when there is no focus,
 a `next` task card (drawn arrow, grey-violet bar); both keys are optional. Without data (never fetched) none of it is drawn.
 
