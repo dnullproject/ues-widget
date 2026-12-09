@@ -106,11 +106,14 @@ class AuroraView extends WatchUi.WatchFace {
         }
         drawPrecip(dc, cx);
         // seconds dot: onUpdate runs every second only in high-power mode
-        var p = pos(cx, BEZEL_R, t.sec * 6);
-        dc.setColor(Graphics.COLOR_BLACK, Graphics.COLOR_TRANSPARENT);
-        dc.fillCircle(p[0], p[1], 10);
-        dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
-        dc.fillCircle(p[0], p[1], 7);
+        // not drawn under the top counters (seconds 53..7)
+        if (t.sec > 7 && t.sec < 53) {
+            var p = pos(cx, BEZEL_R, t.sec * 6);
+            dc.setColor(Graphics.COLOR_BLACK, Graphics.COLOR_TRANSPARENT);
+            dc.fillCircle(p[0], p[1], 7);
+            dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
+            dc.fillCircle(p[0], p[1], 5);
+        }
     }
 
     // Point on a circle around the screen centre, angle in degrees clockwise from 12 o'clock.
@@ -343,25 +346,37 @@ class AuroraView extends WatchUi.WatchFace {
             }
         }
         var f = d["focus"];
+        var nx = d["next"];
         var second = b;
         if (f instanceof Dictionary) {
-            card(dc, cx - 144, 0x9a7cff, f["t"] as String, f["p"] as Numeric);
+            card(dc, cx - 144, 0x9a7cff, f["t"] as String, f["p"] as Numeric, false);
+            if (a >= 0 && ev[a][0] > now) { second = a; }
+        } else if (nx instanceof Dictionary && nx["t"] instanceof String) { // next task of today's plan
+            card(dc, cx - 144, 0x7c5cff, nx["t"] as String, null, true);
             if (a >= 0 && ev[a][0] > now) { second = a; }
         } else if (a >= 0) {
-            card(dc, cx - 144, EVC[a % 5], ev[a][2] as String, null);
+            card(dc, cx - 144, EVC[a % 5], ev[a][2] as String, null, false);
         }
         if (second >= 0) {
-            card(dc, cx + 4, EVC[second % 5], ev[second][2] as String, null);
+            card(dc, cx + 4, EVC[second % 5], ev[second][2] as String, null, false);
         }
     }
 
-    private function card(dc as Dc, x as Number, c as Number, name as String, p as Numeric?) as Void {
+    private function card(dc as Dc, x as Number, c as Number, name as String, p as Numeric?, arrow as Boolean) as Void {
         dc.setColor(dimmed(0x11161c), Graphics.COLOR_TRANSPARENT);
         dc.fillRoundedRectangle(x, 283, 140, 46, 10);
         dc.setColor(dimmed(c), Graphics.COLOR_TRANSPARENT);
         dc.fillRoundedRectangle(x, 289, 4, 34, 2);
         dc.setColor(dimmed(0xffffff), Graphics.COLOR_TRANSPARENT);
-        txt(dc, x + 10, 315, _card, fit(dc, name, _card, 124), Graphics.TEXT_JUSTIFY_LEFT);
+        var tx = x + 10;
+        if (arrow) { // drawn "→": the font may lack the glyph
+            dc.setPenWidth(2);
+            dc.drawLine(x + 10, 306, x + 20, 306);
+            dc.setPenWidth(1);
+            dc.fillPolygon([[x + 18, 300], [x + 25, 306], [x + 18, 312]] as Array<[Numeric, Numeric]>);
+            tx = x + 31;
+        }
+        txt(dc, tx, 315, _card, fit(dc, name, _card, 134 - (tx - x)), Graphics.TEXT_JUSTIFY_LEFT);
         if (p != null) {
             dc.setColor(dimmed(0x1d2a33), Graphics.COLOR_TRANSPARENT);
             dc.fillRoundedRectangle(x + 10, 319, 120, 5, 2);
@@ -457,8 +472,6 @@ class AuroraView extends WatchUi.WatchFace {
         }
         for (var i = 0; i < 12; i++) {
             var wet = Math.max(precip(i), precip(i + 1)) >= 40;
-            dc.setColor(v[i] + v[i + 1] > 0 ? 0x1a150f : 0x0b1620, Graphics.COLOR_TRANSPARENT);
-            dc.fillPolygon([[xs[i], ys[i]], [xs[i + 1], ys[i + 1]], [xs[i + 1], bot], [xs[i], bot]] as Array<[Numeric, Numeric]>);
             dc.setColor(wet ? 0x1f5a80 : 0x6b5a42, Graphics.COLOR_TRANSPARENT);
             dc.setPenWidth(wet ? 4 : 2);
             dc.drawLine(xs[i], ys[i], xs[i + 1], ys[i + 1]);
@@ -548,17 +561,32 @@ class AuroraView extends WatchUi.WatchFace {
         return Math.round(5.0 * (h[0] as Number) / (h[1] as Number)).toNumber();
     }
 
+    // Today's plan [done, total], null when absent or empty.
+    private function plan() as Array<Number>? {
+        var d = _ues.data;
+        var p = d != null ? d["plan"] : null;
+        if (!(p instanceof Array) || p.size() < 2 || !(p[0] instanceof Number) || !(p[1] instanceof Number) || p[1] <= 0) { return null; }
+        return [p[0], p[1]] as Array<Number>;
+    }
+
+    // One row: body battery, heart rate, steps, habit dots, plan counter; 18 px between items.
     private function drawMetrics(dc as Dc, cx as Number) as Void {
         var bb = bodyBattery();
         var hr = heartRate();
-        var vals = [bb != null ? bb.toString() : "--", hr != null ? hr.toString() : "--", steps()];
-        var w = new [3] as Array<Number>;
-        var total = 2 * 22;
+        var pl = plan();
+        var vals = [bb != null ? bb.toString() : "--", hr != null ? hr.toString() : "--", steps(), pl != null ? pl[0] + "/" + pl[1] : ""];
         var hab = habits();
-        if (hab >= 0) { total += 22 + 46; } // five dots after the steps
+        var gap = 18;
+        var w = new [4] as Array<Number>;
+        var total = 2 * gap;
         for (var i = 0; i < 3; i++) {
             w[i] = 20 + dc.getTextWidthInPixels(vals[i], _small);
             total += w[i];
+        }
+        if (hab >= 0) { total += gap + 44; } // five dots
+        if (pl != null) {
+            w[3] = 20 + dc.getTextWidthInPixels(vals[3], _small);
+            total += gap + w[3];
         }
         var x = cx - total / 2;
         for (var i = 0; i < 3; i++) {
@@ -566,11 +594,22 @@ class AuroraView extends WatchUi.WatchFace {
             drawMetricIcon(dc, i, x + 7, 157);
             dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
             txt(dc, x + 20, 165, _small, vals[i], Graphics.TEXT_JUSTIFY_LEFT);
-            x += w[i] + 22;
+            x += w[i] + gap;
         }
         for (var k = 0; hab >= 0 && k < 5; k++) {
             dc.setColor(k < hab ? dimmed(0x9a7cff) : dimmed(0x2a2f38), Graphics.COLOR_TRANSPARENT);
             dc.fillCircle(x + 4 + k * 10, 158, 3.6);
+        }
+        if (hab >= 0) { x += 44 + gap; }
+        if (pl != null) {
+            dc.setColor(dimmed(GREY), Graphics.COLOR_TRANSPARENT); // check-box icon
+            dc.setPenWidth(2);
+            dc.drawRoundedRectangle(x, 150, 14, 14, 3);
+            dc.drawLine(x + 3, 157, x + 6, 160);
+            dc.drawLine(x + 6, 160, x + 11, 153);
+            dc.setPenWidth(1);
+            dc.setColor(dimmed(Graphics.COLOR_WHITE), Graphics.COLOR_TRANSPARENT);
+            txt(dc, x + 20, 165, _small, vals[3], Graphics.TEXT_JUSTIFY_LEFT);
         }
     }
 

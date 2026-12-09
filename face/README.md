@@ -16,7 +16,8 @@ Connect IQ watch face for the Garmin Fenix 8 AMOLED 47/51 mm (`fenix847mm`, 454x
 A background service (every 5 min) GETs `<baseUrl>/api/watch/face?tz=Europe/Kyiv` with the `X-API-Key` header and stores the JSON in
 `Application.Storage` (`wf`, `wfAt`, `wfCode`); `UesData` turns that into a state (ok / stale-ues / phone / none). Drawn from it:
 event ring with start-time labels, outage, host uptime arcs, alerts/inbox/owner counters, focus + event cards, habit dots,
-week-load underline. Without data (never fetched) none of it is drawn.
+week-load underline. 0.3.0 adds today's plan: a `plan` [done, total] counter in the metrics row and, when there is no focus,
+a `next` task card (drawn arrow, grey-violet bar); both keys are optional. Without data (never fetched) none of it is drawn.
 
 Sideloaded apps get no settings from the phone: `just face-prg-personal` bakes `$UES_API_KEY` (fnox) into the build.
 
