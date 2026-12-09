@@ -2,7 +2,7 @@
 
 Connect IQ watch face for the Garmin Fenix 8 AMOLED 47/51 mm (`fenix847mm`, 454x454, 128 KiB watch face memory limit).
 
-## Alpha 1 shows (on-device data only)
+## On-device data
 
 - Time (HH:MM, fixed-width digit cells), week strip (Monday first, today = date in a pill), battery.
 - Weather: current temperature, today's high/low, sun/cloud icon, 12 h temperature chart (thick blue segments where
@@ -11,8 +11,14 @@ Connect IQ watch face for the Garmin Fenix 8 AMOLED 47/51 mm (`fenix847mm`, 454x
 - Seconds dot on the bezel while the watch is awake; night palette between sunset and sunrise (17:00-07:00 when no weather
   location is known); minimal always-on mode (dim time only, shifted every minute).
 
-Not in alpha 1: everything fed by UES (events ring, event cards, counters, host uptime arcs, outage, week load, habits).
-`source/UesData.mc` is the stub seam; `AuroraView.drawUes` draws nothing yet.
+## Alpha 2: UES data
+
+A background service (every 5 min) GETs `<baseUrl>/api/watch/face?tz=Europe/Kyiv` with the `X-API-Key` header and stores the JSON in
+`Application.Storage` (`wf`, `wfAt`, `wfCode`); `UesData` turns that into a state (ok / stale-ues / phone / none). Drawn from it:
+event ring with start-time labels, outage, host uptime arcs, alerts/inbox/owner counters, focus + event cards, habit dots,
+week-load underline. Without data (never fetched) none of it is drawn.
+
+Sideloaded apps get no settings from the phone: `just face-prg-personal` bakes `$UES_API_KEY` (fnox) into the build.
 
 ## Build
 
