@@ -11,6 +11,10 @@ build *args='test assembleDebug':
 face-prg:
     face/build.sh
 
+# Build the watch face with the UES API key baked in (fnox), for sideloading to a real watch
+face-prg-personal:
+    fnox exec -- face/build.sh
+
 # Build the watch face and screenshot it in the headless simulator: just face-shot [out.png] [wait seconds]
 face-shot out='face/bin/shot.png' wait='20': face-prg
     sim/shot.sh face/bin/aurora.prg {{out}} fenix847mm {{wait}}

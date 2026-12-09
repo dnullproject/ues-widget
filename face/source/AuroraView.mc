@@ -15,6 +15,9 @@ const WARM = 0xffd9a0;
 const COLD = 0x9fd8ff;
 const GREY = 0xaab4be;
 const BEZEL_R = 188; // radii match the mockup; only x/y positions shift by its 23 px margin
+const EVC = [0x9a7cff, 0xc9b8ff, 0x7c5cff, 0xb9a4ff, 0x8f74ff]; // event colours by index
+const AMBER = 0xffb44a;
+const RED = 0xff5a6a;
 const DAYS = ["пн", "вт", "ср", "чт", "пт", "сб", "нд"];
 
 // Colours that change at night: hours, minutes, colon, today pill.
@@ -28,6 +31,9 @@ class AuroraView extends WatchUi.WatchFace {
     private var _cc as Weather.CurrentConditions? = null;
     private var _hf as Array<Weather.HourlyForecast>? = null;
     private var _ues as UesData = new UesData();
+    private var _dim as Boolean = false; // UES drawings dimmed: phone away or data hours old
+    private var _labs as Array<Array<Float> > = []; // ring label spans (clock degrees), kept clear of precipitation dots
+    private var _card as Graphics.FontType = Graphics.FONT_SMALL;
     private var _cell as Number = 0; // widest digit of the big font, so digits never jump
     private var _big as Graphics.FontType = Graphics.FONT_NUMBER_THAI_HOT;
     private var _mid as Graphics.FontType = Graphics.FONT_LARGE;
@@ -42,6 +48,7 @@ class AuroraView extends WatchUi.WatchFace {
     function onLayout(dc as Dc) as Void {
         _big = font(164);
         _mid = font(42);
+        _card = font(23);
         _small = font(22);
         _small2 = font(20);
         _sleepFont = font(100);
@@ -79,8 +86,12 @@ class AuroraView extends WatchUi.WatchFace {
             _cc = Weather.getCurrentConditions();
             _hf = Weather.getHourlyForecast();
             _night = isNight(t);
+            _ues.refresh(); // the background writes every 5 min, so a minute is fresh enough
         }
         var cx = dc.getWidth() / 2;
+        if (dc has :setAntiAlias) {
+            dc.setAntiAlias(true);
+        }
         drawBezel(dc, t);
         drawChart(dc);
         drawWeather(dc, cx);
@@ -88,7 +99,12 @@ class AuroraView extends WatchUi.WatchFace {
         drawTime(dc, cx, t);
         drawWeek(dc, cx);
         drawBattery(dc, cx);
-        drawUes(dc, _ues.snapshot());
+        _labs = [];
+        try { // a malformed reply must never take the whole face down
+            drawUes(dc, cx, t);
+        } catch (e) {
+        }
+        drawPrecip(dc, cx);
         // seconds dot: onUpdate runs every second only in high-power mode
         var p = pos(cx, BEZEL_R, t.sec * 6);
         dc.setColor(Graphics.COLOR_BLACK, Graphics.COLOR_TRANSPARENT);
@@ -108,8 +124,250 @@ class AuroraView extends WatchUi.WatchFace {
         dc.drawText(x, base - Graphics.getFontAscent(f), f, s, just);
     }
 
-    // UES-fed elements (events ring, cards, counters, uptime arcs, habits) land here in a later alpha.
-    private function drawUes(dc as Dc, d as Dictionary?) as Void {
+    // Colour darkened to 40 % when the UES drawings are dimmed.
+    private function dimmed(c as Number) as Number {
+        return _dim ? (((c >> 16) & 0xff) * 2 / 5) << 16 | (((c >> 8) & 0xff) * 2 / 5) << 8 | ((c & 0xff) * 2 / 5) : c;
+    }
+
+    private function num(v as Object?) as Number {
+        return v instanceof Number ? v : 0;
+    }
+
+    // Arc on the screen centre, clock degrees clockwise from 12; nothing when it rounds to under a degree.
+    private function arc(dc as Dc, cx as Number, r as Numeric, a0 as Float or Number, a1 as Float or Number) as Void {
+        var s = Math.round(90 - a0 - 360 * Math.floor((90 - a0) / 360)).toNumber() % 360;
+        var e = Math.round(90 - a1 - 360 * Math.floor((90 - a1) / 360)).toNumber() % 360;
+        if (s != e) { // equal start and end would draw a full circle
+            dc.drawArc(cx, cx, r, Graphics.ARC_CLOCKWISE, s, e);
+        }
+    }
+
+    private function inLabel(a as Float or Number) as Boolean {
+        for (var i = 0; i < _labs.size(); i++) {
+            var x = a - _labs[i][0];
+            x -= 360 * Math.floor(x / 360);
+            if (x <= _labs[i][1] - _labs[i][0] + 3 || x >= 357) { return true; }
+        }
+        return false;
+    }
+
+    private function hm(ts as Number) as String {
+        var i = Gregorian.info(new Time.Moment(ts), Time.FORMAT_SHORT);
+        return i.hour.format("%02d") + ":" + i.min.format("%02d");
+    }
+
+    private function fit(dc as Dc, s as String, f as Graphics.FontType, w as Number) as String {
+        var n = s.length();
+        if (dc.getTextWidthInPixels(s, f) <= w) { return s; }
+        while (n > 1 && dc.getTextWidthInPixels(s.substring(0, n) + "…", f) > w) { n--; }
+        return s.substring(0, n) + "…";
+    }
+
+    // Everything fed by UES: event ring, host arcs, top row, cards. Habits and the week underline sit in drawMetrics / drawWeek.
+    private function drawUes(dc as Dc, cx as Number, t as System.ClockTime) as Void {
+        var d = _ues.data;
+        if (d == null) { return; } // never fetched: draw no UES part at all
+        _dim = _ues.state == UES_PHONE || _ues.age > 60;
+        var now = Time.now().value();
+        drawRing(dc, cx, d, now, ((t.hour % 12) + t.min / 60.0) * 30);
+        drawHosts(dc, cx, d);
+        drawTop(dc, cx, d);
+        drawCards(dc, cx, d, now);
+    }
+
+    // Events (and the outage) of the next 12 h as arcs on the bezel; overlapping ones share two thin lanes. The server sends them sorted by start.
+    private function drawRing(dc as Dc, cx as Number, d as Dictionary, now as Number, dn as Float) as Void {
+        var its = [] as Array<Array>; // [start, end, colour, outage, event start/end for the label]
+        var ev = d["events"];
+        var end = now + 42840; // 11.9 h
+        for (var i = 0; ev instanceof Array && i < ev.size() && i < 24; i++) {
+            var e = ev[i] as Array;
+            if (e[1] > now && e[0] < end) {
+                its.add([e[0] < now ? now : e[0], e[1] > end ? end : e[1], EVC[i % 5], false, e]);
+            }
+        }
+        var o = d["outage"];
+        if (o instanceof Array && o[1] > now && o[0] < end) {
+            var k = 0;
+            while (k < its.size() && its[k][0] <= o[0]) { k++; }
+            its = its.slice(0, k).add([o[0] < now ? now : o[0], o[1] > end ? end : o[1], AMBER, true, o]).addAll(its.slice(k, null));
+        }
+        var laneEnd = [-1, -1];
+        var last = -1000.0;
+        var n = its.size();
+        for (var i = 0; i < n; i++) {
+            var it = its[i];
+            var ov = false;
+            for (var j = 0; j < n; j++) {
+                ov = ov || (j != i && its[j][0] < it[1] && it[0] < its[j][1]);
+            }
+            var lane = laneEnd[0] <= it[0] ? 0 : 1;
+            laneEnd[lane] = it[1];
+            var a0 = dn + (it[0] - now) / 120.0;
+            var a1 = dn + (it[1] - now) / 120.0;
+            var gap = a1 - a0 > 4 ? 0.8 : 0.0;
+            var r = ov ? (lane == 0 ? 191.5 : 184.5) : 188;
+            dc.setPenWidth(ov ? 5 : 12);
+            dc.setColor(dimmed(it[2] as Number), Graphics.COLOR_TRANSPARENT);
+            if (it[3] as Boolean) { // outage: amber dashes alternating with dark gaps
+                for (var a = a0 + gap; a < a1 - gap; a += 7) {
+                    arc(dc, cx, r, a, Math.min(a + 4, a1 - gap));
+                }
+            } else {
+                arc(dc, cx, r, a0 + gap, a1 - gap);
+            }
+            // start-time label outside the ring; skipped when it would run into the previous one
+            var src = it[4] as Array;
+            var lab = hm(src[0] as Number);
+            if (it[3] as Boolean) {
+                lab += " · " + Math.round(((src[1] as Number) - (src[0] as Number)) / 3600.0).toNumber() + " год";
+            }
+            var l0 = Math.max(a0, dn + 3); // keep clear of the "now" triangle
+            var need = (dc.getTextWidthInPixels(lab, _small2) + 8) / 209.0 * 57.3;
+            if (l0 < last || !(_small2 instanceof Graphics.VectorFont)) { continue; }
+            last = l0 + need;
+            _labs.add([l0, l0 + need]);
+            var mid = l0 + need / 2;
+            var m = mid - 360 * Math.floor(mid / 360);
+            dc.setColor(dimmed(it[3] as Boolean ? AMBER : it[2] as Number), Graphics.COLOR_TRANSPARENT);
+            dc.drawRadialText(cx, cx, _small2, lab, Graphics.TEXT_JUSTIFY_CENTER, 90 - mid, 209,
+                m > 90 && m < 270 ? Graphics.RADIAL_TEXT_DIRECTION_COUNTER_CLOCKWISE : Graphics.RADIAL_TEXT_DIRECTION_CLOCKWISE);
+        }
+    }
+
+    // 12 slots at k*30 degrees on the outer edge: dark slot, uptime share drawn on it.
+    private function drawHosts(dc as Dc, cx as Number, d as Dictionary) as Void {
+        var hs = d["hosts"];
+        for (var k = 0; hs instanceof Array && k < hs.size() && k < 12; k++) {
+            var h = hs[k] as Array;
+            var st = h[1] as String;
+            var a0 = k * 30 - 11;
+            dc.setPenWidth(5);
+            dc.setColor(dimmed(0x1c2329), Graphics.COLOR_TRANSPARENT);
+            arc(dc, cx, 223, a0, a0 + 22);
+            var up = st.equals("up");
+            if (up || st.equals("down")) {
+                dc.setPenWidth(up ? 5 : 7);
+                dc.setColor(dimmed(up ? 0x38414a : RED), Graphics.COLOR_TRANSPARENT);
+                arc(dc, cx, 223, a0, a0 + 22 * (h[2] as Numeric) / 100.0);
+            }
+        }
+        dc.setPenWidth(1);
+    }
+
+    // Top row: counters (alerts, inbox, owner), or a red pill when UES is down, or a crossed phone.
+    private function drawTop(dc as Dc, cx as Number, d as Dictionary) as Void {
+        var ty = 69;
+        var age = Math.min(_ues.age, 999) + "хв";
+        if (_ues.state == UES_STALE) {
+            var uw = dc.getTextWidthInPixels("UES", _small2);
+            var aw = dc.getTextWidthInPixels(age, _small2);
+            var w = 9 + uw + 6 + 10 + 6 + aw + 9;
+            var x = cx - w / 2;
+            dc.setColor(RED, Graphics.COLOR_TRANSPARENT);
+            dc.fillRoundedRectangle(x, ty - 19, w, 25, 12);
+            dc.setColor(0x1a0004, Graphics.COLOR_TRANSPARENT);
+            txt(dc, x + 9, ty - 1, _small2, "UES", Graphics.TEXT_JUSTIFY_LEFT);
+            var xx = x + 9 + uw + 6;
+            dc.setPenWidth(3); // the cross glyph is not in the font
+            dc.drawLine(xx, ty - 12, xx + 9, ty - 3);
+            dc.drawLine(xx, ty - 3, xx + 9, ty - 12);
+            dc.setPenWidth(1);
+            txt(dc, xx + 16, ty - 1, _small2, age, Graphics.TEXT_JUSTIFY_LEFT);
+            return;
+        }
+        if (_ues.state == UES_PHONE) {
+            var x = cx - (24 + dc.getTextWidthInPixels(age, _small2)) / 2 + 5;
+            dc.setColor(0x8d8d93, Graphics.COLOR_TRANSPARENT);
+            dc.setPenWidth(2);
+            dc.drawRoundedRectangle(x - 5, ty - 16, 10, 17, 2);
+            dc.setColor(RED, Graphics.COLOR_TRANSPARENT);
+            dc.drawLine(x - 8, ty + 2, x + 8, ty - 16);
+            dc.setPenWidth(1);
+            dc.setColor(0x8d8d93, Graphics.COLOR_TRANSPARENT);
+            txt(dc, x + 14, ty - 1, _small2, age, Graphics.TEXT_JUSTIFY_LEFT);
+            return;
+        }
+        var v = [num(d["alerts"]), num(d["inbox"]), num(d["owner"])];
+        var col = [AMBER, v[1] >= 10 ? 0xbfe9ff : 0x7d8893, 0xaab4be];
+        var w = [0, 0, 0];
+        var total = -16;
+        for (var i = 0; i < 3; i++) {
+            w[i] = i == 2 && v[2] == 0 ? 0 : (i == 0 && v[0] == 0 ? 18 : 22 + dc.getTextWidthInPixels(v[i].toString(), _small));
+            total += w[i] > 0 ? w[i] + 16 : 0;
+        }
+        var x = cx - total / 2;
+        for (var i = 0; i < 3; i++) {
+            if (w[i] == 0) { continue; }
+            var ix = x + 9;
+            var iy = ty - 7;
+            dc.setColor(col[i], Graphics.COLOR_TRANSPARENT);
+            if (i == 0 && v[0] == 0) { // all clear
+                dc.setPenWidth(3);
+                dc.setColor(0x4ff0c8, Graphics.COLOR_TRANSPARENT);
+                dc.drawLine(ix - 7, iy, ix - 2, iy + 5);
+                dc.drawLine(ix - 2, iy + 5, ix + 8, iy - 6);
+                dc.setPenWidth(1);
+            } else if (i == 0) {
+                dc.fillPolygon([[ix, iy - 8], [ix + 8, iy + 7], [ix - 8, iy + 7]] as Array<[Numeric, Numeric]>);
+                dc.setColor(Graphics.COLOR_BLACK, Graphics.COLOR_TRANSPARENT);
+                dc.fillRectangle(ix - 1, iy - 3, 2, 5);
+                dc.fillRectangle(ix - 1, iy + 3, 2, 2);
+            } else if (i == 1) { // inbox tray
+                dc.setPenWidth(2);
+                var pts = [[-8, -7], [8, -7], [10, 2], [10, 8], [-10, 8], [-10, 2], [-3, 2], [-2, 5], [2, 5], [3, 2], [10, 2]];
+                for (var k = 0; k < pts.size() - 1; k++) {
+                    dc.drawLine(ix + pts[k][0], iy + pts[k][1], ix + pts[k + 1][0], iy + pts[k + 1][1]);
+                }
+                dc.setPenWidth(1);
+            } else { // person
+                dc.fillCircle(ix, iy - 4, 4);
+                dc.fillPolygon([[ix - 8, iy + 8], [ix - 6, iy + 3], [ix - 2, iy + 1], [ix + 2, iy + 1], [ix + 6, iy + 3], [ix + 8, iy + 8]] as Array<[Numeric, Numeric]>);
+            }
+            if (!(i == 0 && v[0] == 0)) {
+                dc.setColor(col[i], Graphics.COLOR_TRANSPARENT);
+                txt(dc, x + 22, ty, _small, v[i].toString(), Graphics.TEXT_JUSTIFY_LEFT);
+            }
+            x += w[i] + 16;
+        }
+    }
+
+    // Two cards: focus (name + progress) or the current/next event, then the next event.
+    private function drawCards(dc as Dc, cx as Number, d as Dictionary, now as Number) as Void {
+        var ev = (d["events"] instanceof Array ? d["events"] : []) as Array<Array>;
+        var a = -1;
+        var b = -1;
+        for (var i = 0; i < ev.size(); i++) {
+            if (ev[i][1] > now) {
+                if (a < 0) { a = i; } else if (b < 0) { b = i; }
+            }
+        }
+        var f = d["focus"];
+        var second = b;
+        if (f instanceof Dictionary) {
+            card(dc, cx - 144, 0x9a7cff, f["t"] as String, f["p"] as Numeric);
+            if (a >= 0 && ev[a][0] > now) { second = a; }
+        } else if (a >= 0) {
+            card(dc, cx - 144, EVC[a % 5], ev[a][2] as String, null);
+        }
+        if (second >= 0) {
+            card(dc, cx + 4, EVC[second % 5], ev[second][2] as String, null);
+        }
+    }
+
+    private function card(dc as Dc, x as Number, c as Number, name as String, p as Numeric?) as Void {
+        dc.setColor(dimmed(0x11161c), Graphics.COLOR_TRANSPARENT);
+        dc.fillRoundedRectangle(x, 283, 140, 46, 10);
+        dc.setColor(dimmed(c), Graphics.COLOR_TRANSPARENT);
+        dc.fillRoundedRectangle(x, 289, 4, 34, 2);
+        dc.setColor(dimmed(0xffffff), Graphics.COLOR_TRANSPARENT);
+        txt(dc, x + 10, 315, _card, fit(dc, name, _card, 124), Graphics.TEXT_JUSTIFY_LEFT);
+        if (p != null) {
+            dc.setColor(dimmed(0x1d2a33), Graphics.COLOR_TRANSPARENT);
+            dc.fillRoundedRectangle(x + 10, 319, 120, 5, 2);
+            dc.setColor(dimmed(c), Graphics.COLOR_TRANSPARENT);
+            dc.fillRoundedRectangle(x + 10, 319, Math.max(5, 120 * Math.min(p, 1.0)), 5, 2);
+        }
     }
 
     private function isNight(t as System.ClockTime) as Boolean {
@@ -132,14 +390,17 @@ class AuroraView extends WatchUi.WatchFace {
             var p = pos(cx, BEZEL_R, h * 30);
             dc.fillCircle(p[0], p[1], 2);
         }
-        // "now" triangle on the 12-hour ring, tip pointing inward
+        // small "now" triangle just outside the ring, tip pointing inward
         var deg = ((t.hour % 12) + t.min / 60.0) * 30;
-        var tip = pos(cx, BEZEL_R - 10, deg);
-        var l = pos(cx, BEZEL_R + 8, deg - 4.5);
-        var r = pos(cx, BEZEL_R + 8, deg + 4.5);
+        var tip = pos(cx, 198, deg);
+        var l = pos(cx, 209, deg - 2.5);
+        var r = pos(cx, 209, deg + 2.5);
         dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
         dc.fillPolygon([tip, l, r] as Array<[Numeric, Numeric]>);
-        // precipitation dots on the outer edge, one per forecast hour, at the half-hour angle
+    }
+
+    // Precipitation dots between the hour positions, one per forecast hour (snow colour at <= 0 degrees).
+    private function drawPrecip(dc as Dc, cx as Number) as Void {
         var hf = _hf;
         if (hf == null) { return; }
         for (var i = 0; i < hf.size() && i < 12; i++) {
@@ -147,10 +408,12 @@ class AuroraView extends WatchUi.WatchFace {
             var ft = hf[i].forecastTime;
             if (p == null || ft == null || p < 10) { continue; }
             var h = Gregorian.info(ft, Time.FORMAT_SHORT).hour;
+            var a = ((h % 12) + 0.5) * 30;
+            if (inLabel(a)) { continue; }
             var temp = hf[i].temperature;
             dc.setColor(temp != null && temp <= 0 ? 0xe6f2ff : 0x7fd6ff, Graphics.COLOR_TRANSPARENT);
-            var d = pos(cx, 222, ((h % 12) + 0.5) * 30);
-            dc.fillCircle(d[0], d[1], 1.5 + p * 0.045);
+            var d = pos(cx, 214, a);
+            dc.fillCircle(d[0], d[1], 2.5 + p * 0.05);
         }
     }
 
@@ -194,10 +457,10 @@ class AuroraView extends WatchUi.WatchFace {
         }
         for (var i = 0; i < 12; i++) {
             var wet = Math.max(precip(i), precip(i + 1)) >= 40;
-            dc.setColor(v[i] + v[i + 1] > 0 ? 0x2a2218 : 0x11202c, Graphics.COLOR_TRANSPARENT);
+            dc.setColor(v[i] + v[i + 1] > 0 ? 0x1a150f : 0x0b1620, Graphics.COLOR_TRANSPARENT);
             dc.fillPolygon([[xs[i], ys[i]], [xs[i + 1], ys[i + 1]], [xs[i + 1], bot], [xs[i], bot]] as Array<[Numeric, Numeric]>);
-            dc.setColor(wet ? 0x1f5a80 : 0x806c50, Graphics.COLOR_TRANSPARENT);
-            dc.setPenWidth(wet ? 6 : 3);
+            dc.setColor(wet ? 0x1f5a80 : 0x6b5a42, Graphics.COLOR_TRANSPARENT);
+            dc.setPenWidth(wet ? 4 : 2);
             dc.drawLine(xs[i], ys[i], xs[i + 1], ys[i + 1]);
         }
         dc.setPenWidth(1);
@@ -277,12 +540,22 @@ class AuroraView extends WatchUi.WatchFace {
         return s >= 1000 ? (s / 1000) + " " + (s % 1000 + 1000).toString().substring(1, 4) : s.toString();
     }
 
+    // Habit dots filled (0..5), -1 when there is nothing to show.
+    private function habits() as Number {
+        var d = _ues.data;
+        var h = d != null ? d["habits"] : null;
+        if (!(h instanceof Array) || h.size() < 2 || !(h[1] instanceof Number) || h[1] <= 0) { return -1; }
+        return Math.round(5.0 * (h[0] as Number) / (h[1] as Number)).toNumber();
+    }
+
     private function drawMetrics(dc as Dc, cx as Number) as Void {
         var bb = bodyBattery();
         var hr = heartRate();
         var vals = [bb != null ? bb.toString() : "--", hr != null ? hr.toString() : "--", steps()];
         var w = new [3] as Array<Number>;
         var total = 2 * 22;
+        var hab = habits();
+        if (hab >= 0) { total += 22 + 46; } // five dots after the steps
         for (var i = 0; i < 3; i++) {
             w[i] = 20 + dc.getTextWidthInPixels(vals[i], _small);
             total += w[i];
@@ -294,6 +567,10 @@ class AuroraView extends WatchUi.WatchFace {
             dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
             txt(dc, x + 20, 165, _small, vals[i], Graphics.TEXT_JUSTIFY_LEFT);
             x += w[i] + 22;
+        }
+        for (var k = 0; hab >= 0 && k < 5; k++) {
+            dc.setColor(k < hab ? dimmed(0x9a7cff) : dimmed(0x2a2f38), Graphics.COLOR_TRANSPARENT);
+            dc.fillCircle(x + 4 + k * 10, 158, 3.6);
         }
     }
 
@@ -340,6 +617,12 @@ class AuroraView extends WatchUi.WatchFace {
             } else {
                 dc.setColor(i < today ? 0x4a5058 : 0xb8c2cc, Graphics.COLOR_TRANSPARENT);
                 txt(dc, x, 361, _small2, DAYS[i], Graphics.TEXT_JUSTIFY_CENTER);
+            }
+            var wk = _ues.data != null ? (_ues.data as Dictionary)["week"] : null; // hours of load per day, Monday first
+            if (wk instanceof Array && i < wk.size() && (wk[i] instanceof Number || wk[i] instanceof Float)) {
+                var wd = (24 * Math.min((wk[i] as Numeric) / 6.0, 1.0)).toNumber();
+                dc.setColor(dimmed(i < today ? 0x4d4080 : 0x9a7cff), Graphics.COLOR_TRANSPARENT);
+                dc.fillRoundedRectangle(x - wd / 2, 369, wd, 4, 1);
             }
         }
     }
