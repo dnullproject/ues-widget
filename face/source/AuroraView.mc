@@ -37,7 +37,7 @@ class AuroraView extends WatchUi.WatchFace {
     private var _df as Array<Weather.DailyForecast>? = null;
     private var _ues as UesData = new UesData();
     private var _dim as Boolean = false; // UES drawings dimmed: phone away or data hours old
-    private var _outSpan as Array<Float> = []; // [a0, a1] clock degrees of outage band, kept clear of precip dots
+    private var _outSpan as Array<Float> = []; // [a0, a1, a0, a1, ...] clock degrees of outage bands, kept clear of precip dots
     private var _cell as Number = 0; // widest digit of the awake font, so digits never jump
     private var _scell as Number = 0; // same for the always-on font
     private var _big as Graphics.FontType = Graphics.FONT_NUMBER_THAI_HOT;
@@ -163,10 +163,12 @@ class AuroraView extends WatchUi.WatchFace {
     }
 
     private function inOutage(a as Float or Number) as Boolean {
-        if (_outSpan.size() < 2) { return false; }
-        var x = a - _outSpan[0];
-        x -= 360 * Math.floor(x / 360);
-        return x <= _outSpan[1] - _outSpan[0] + 2 || x >= 358;
+        for (var i = 0; i + 1 < _outSpan.size(); i += 2) {
+            var x = a - _outSpan[i];
+            x -= 360 * Math.floor(x / 360);
+            if (x <= _outSpan[i + 1] - _outSpan[i] + 2 || x >= 358) { return true; }
+        }
+        return false;
     }
 
     private function hm(ts as Number) as String {
@@ -232,19 +234,22 @@ class AuroraView extends WatchUi.WatchFace {
         drawCards(dc, cx, d, now);
     }
 
-    // Outage band along r=214 with "HH:MM–HH:MM" radial text inside.
+    // Outage bands along r=214 with "HH:MM–HH:MM" radial text inside; "outage" is flat [s1, e1, s2, e2, ...].
     private function drawOutage(dc as Dc, cx as Number, d as Dictionary, now as Number, dn as Float) as Void {
         var o = d["outage"];
+        for (var i = 0; o instanceof Array && i + 1 < o.size() && i < 8; i += 2) {
+            drawOutageBand(dc, cx, o[i] as Number, o[i + 1] as Number, now, dn);
+        }
+    }
+
+    private function drawOutageBand(dc as Dc, cx as Number, os as Number, oe as Number, now as Number, dn as Float) as Void {
         var end = now + 42840; // 11.9 h
-        if (!(o instanceof Array) || o.size() < 2) { return; }
-        var os = o[0] as Number;
-        var oe = o[1] as Number;
         if (oe <= now || os >= end) { return; }
         var cs = os < now ? now : os;
         var ce = oe > end ? end : oe;
         var a0 = dn + (cs - now) / 120.0;
         var a1 = dn + (ce - now) / 120.0;
-        _outSpan = [a0, a1];
+        _outSpan.addAll([a0, a1]);
         dc.setPenWidth(18);
         dc.setColor(dimmed(0x3d2a0c), Graphics.COLOR_TRANSPARENT);
         arc(dc, cx, 214, a0, a1);

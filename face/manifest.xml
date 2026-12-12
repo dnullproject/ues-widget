@@ -1,6 +1,6 @@
 <?xml version="1.0"?>
 <iq:manifest xmlns:iq="http://www.garmin.com/xml/connectiq" version="3">
-    <iq:application entry="AuroraApp" id="CFE997741EDD486398EF159B8C7C08A9" launcherIcon="@Drawables.LauncherIcon" minApiLevel="5.0.0" name="@Strings.AppName" type="watchface" version="0.7.0">
+    <iq:application entry="AuroraApp" id="CFE997741EDD486398EF159B8C7C08A9" launcherIcon="@Drawables.LauncherIcon" minApiLevel="5.0.0" name="@Strings.AppName" type="watchface" version="0.7.1">
         <iq:products>
             <!-- Fenix 8 AMOLED 47/51 mm (one id); the only Fenix 8 device file downloaded locally -->
             <iq:product id="fenix847mm"/>
