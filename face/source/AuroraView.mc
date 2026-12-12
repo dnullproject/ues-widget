@@ -117,9 +117,9 @@ class AuroraView extends WatchUi.WatchFace {
         drawHabits(dc, cx);
         drawWeek(dc, cx);
         drawBattery(dc, cx);
-        // seconds dot: onUpdate runs every second only in high-power mode
+        // seconds dot: onUpdate runs every second only in high-power mode; sits on the very edge (r = screen radius - dot size)
         var pal = _night ? NIGHT_PAL : DAY_PAL;
-        var sp = pos(cx, 175, t.sec * 6);
+        var sp = pos(cx, cx - 4, t.sec * 6);
         dc.setColor(pal[1], Graphics.COLOR_TRANSPARENT);
         dc.fillCircle(sp[0], sp[1], 3.2);
     }
