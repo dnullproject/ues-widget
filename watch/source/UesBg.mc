@@ -139,6 +139,29 @@ class UesBg extends System.ServiceDelegate {
                 }
                 Application.Storage.setValue("al", out);
                 Application.Storage.setValue("alAt", Time.now().value());
+                var uesOk = true;
+                var uesCnt = 0;
+                var uesTxt = "";
+                var ues = (data as Dictionary)["ues"];
+                if (ues instanceof Dictionary) {
+                    var ok = (ues as Dictionary)["ok"];
+                    if (ok instanceof Boolean) {
+                        uesOk = ok as Boolean;
+                    }
+                    var probs = (ues as Dictionary)["problems"];
+                    if (probs instanceof Array) {
+                        uesCnt = (probs as Array).size();
+                        if (uesCnt > 0 && (probs as Array)[0] instanceof Dictionary) {
+                            var t = ((probs as Array)[0] as Dictionary)["text"];
+                            if (t instanceof String) {
+                                uesTxt = t as String;
+                            }
+                        }
+                    }
+                }
+                Application.Storage.setValue("uesOk", uesOk);
+                Application.Storage.setValue("uesCnt", uesCnt);
+                Application.Storage.setValue("uesTxt", uesTxt);
             }
         } catch (e) {
         }

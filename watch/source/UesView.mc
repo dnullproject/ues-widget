@@ -269,7 +269,8 @@ class NoteSession {
     }
 }
 
-// "BB <level> · Q <n>" (Q only when notes are queued); reads Storage only, to stay within the 64 KB glance limit
+// "UES ?" when last successful alarms fetch > 60 min old, "UES ! <n>" when ues.ok is false,
+// else "BB <level> · Q <n>" (or "· ⏰ HH:MM"); reads Storage only, to stay within the 64 KB glance limit
 (:glance)
 class UesGlance extends WatchUi.GlanceView {
     function initialize() {
@@ -277,16 +278,27 @@ class UesGlance extends WatchUi.GlanceView {
     }
 
     function onUpdate(dc as Dc) as Void {
-        var level = Application.Storage.getValue("level");
-        var p = Application.Storage.getValue("pend");
-        var h = Application.Storage.getValue("held");
-        var q = ((p instanceof Array) ? (p as Array).size() : 0) + ((h instanceof Array) ? (h as Array).size() : 0);
-        var n = uesNextAlarm(Time.now().value() - 300);
-        var tail = (q > 0) ? " · Q " + q : "";
-        if (n != null && (n as Number) <= Time.now().value() + 3600) { // alarm within 60 min replaces the Q part
-            tail = " · \u23F0 " + uesHm(n);
+        var now = Time.now().value();
+        var alAt = Application.Storage.getValue("alAt");
+        var uesOk = Application.Storage.getValue("uesOk");
+        var txt;
+        if (!(alAt instanceof Number) || now - (alAt as Number) > 3600) {
+            txt = "UES ?";
+        } else if (uesOk instanceof Boolean && !(uesOk as Boolean)) {
+            var cnt = Application.Storage.getValue("uesCnt");
+            txt = "UES ! " + ((cnt instanceof Number) ? cnt.toString() : "1");
+        } else {
+            var level = Application.Storage.getValue("level");
+            var p = Application.Storage.getValue("pend");
+            var h = Application.Storage.getValue("held");
+            var q = ((p instanceof Array) ? (p as Array).size() : 0) + ((h instanceof Array) ? (h as Array).size() : 0);
+            var n = uesNextAlarm(now - 300);
+            var tail = (q > 0) ? " · Q " + q : "";
+            if (n != null && (n as Number) <= now + 3600) { // alarm within 60 min replaces the Q part
+                tail = " · \u23F0 " + uesHm(n);
+            }
+            txt = "BB " + ((level == null) ? "--" : level.toString()) + tail;
         }
-        var txt = "BB " + ((level == null) ? "--" : level.toString()) + tail;
         dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
         dc.drawText(0, dc.getHeight() / 2, Graphics.FONT_GLANCE, txt, Graphics.TEXT_JUSTIFY_LEFT | Graphics.TEXT_JUSTIFY_VCENTER);
     }
@@ -445,16 +457,34 @@ class UesView extends WatchUi.View {
     private function drawStatus(dc as Dc, w as Number, h as Number) as Void {
         var mid = Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER;
         var phone = System.getDeviceSettings().phoneConnected;
-        dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
-        dc.drawText(w / 2, h * 18 / 100, Graphics.FONT_MEDIUM, "UES " + BUILD, mid);
-        dc.setColor(phone ? Graphics.COLOR_GREEN : Graphics.COLOR_RED, Graphics.COLOR_TRANSPARENT);
-        dc.drawText(w / 2, h * 30 / 100, Graphics.FONT_SMALL, phone ? "phone: connected" : "phone: NO", mid);
-        dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
-        dc.drawText(w / 2, h * 42 / 100, Graphics.FONT_SMALL,
-            "BB " + uesStr(Application.Storage.getValue("level")) + " at " + uesHm(Application.Storage.getValue("bbAt")), mid);
-        dc.drawText(w / 2, h * 53 / 100, Graphics.FONT_SMALL, "BB HTTP " + uesStr(Application.Storage.getValue("status")), mid);
-        dc.drawText(w / 2, h * 64 / 100, Graphics.FONT_SMALL, "note ok " + uesHm(Application.Storage.getValue("noteAt")), mid);
         var now = Time.now().value();
+        var alAt = Application.Storage.getValue("alAt");
+        dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
+        dc.drawText(w / 2, h * 15 / 100, Graphics.FONT_MEDIUM, "UES " + BUILD, mid);
+        dc.setColor(phone ? Graphics.COLOR_GREEN : Graphics.COLOR_RED, Graphics.COLOR_TRANSPARENT);
+        dc.drawText(w / 2, h * 26 / 100, Graphics.FONT_SMALL, phone ? "phone: connected" : "phone: NO", mid);
+        var uesOk = Application.Storage.getValue("uesOk");
+        var uesBad = uesOk instanceof Boolean && !(uesOk as Boolean);
+        var uesStale = !(alAt instanceof Number) || now - (alAt as Number) > 3600;
+        var uesTxt = Application.Storage.getValue("uesTxt");
+        var uesLabel = uesBad
+            ? ((uesTxt instanceof String && (uesTxt as String).length() > 0) ? (uesTxt as String) : "UES !")
+            : "UES ok";
+        var age = "--";
+        if (alAt instanceof Number) {
+            var mins = (now - (alAt as Number)) / 60;
+            if (mins < 0) {
+                mins = 0;
+            }
+            age = (mins < 60) ? (mins.toString() + "m") : ((mins / 60).toString() + "h");
+        }
+        dc.setColor(uesBad ? Graphics.COLOR_RED : (uesStale ? Graphics.COLOR_ORANGE : Graphics.COLOR_GREEN), Graphics.COLOR_TRANSPARENT);
+        dc.drawText(w / 2, h * 36 / 100, Graphics.FONT_XTINY, uesLabel + " · " + age, mid);
+        dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
+        dc.drawText(w / 2, h * 46 / 100, Graphics.FONT_SMALL,
+            "BB " + uesStr(Application.Storage.getValue("level")) + " at " + uesHm(Application.Storage.getValue("bbAt")), mid);
+        dc.drawText(w / 2, h * 56 / 100, Graphics.FONT_SMALL, "BB HTTP " + uesStr(Application.Storage.getValue("status")), mid);
+        dc.drawText(w / 2, h * 66 / 100, Graphics.FONT_SMALL, "note ok " + uesHm(Application.Storage.getValue("noteAt")), mid);
         var al = Application.Storage.getValue("al");
         var n = 0;
         if (al instanceof Array) {
@@ -465,9 +495,9 @@ class UesView extends WatchUi.View {
             }
         }
         var nx = uesNextAlarm(now);
-        dc.drawText(w / 2, h * 75 / 100, Graphics.FONT_XTINY, "Будильники: " + n + " · next " + uesHm(nx), mid);
+        dc.drawText(w / 2, h * 76 / 100, Graphics.FONT_XTINY, "Будильники: " + n + " · next " + uesHm(nx), mid);
         dc.drawText(w / 2, h * 85 / 100, Graphics.FONT_XTINY,
-            "fetch " + uesHm(Application.Storage.getValue("alAt")) + " · " + uesStr(Application.Storage.getValue("alCode")), mid);
+            "fetch " + uesHm(alAt) + " · " + uesStr(Application.Storage.getValue("alCode")), mid);
     }
 
     private function drawRecord(dc as Dc, w as Number, h as Number) as Void {
