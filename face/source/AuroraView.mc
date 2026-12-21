@@ -227,9 +227,9 @@ class AuroraView extends WatchUi.WatchFace {
         _dim = _ues.state == UES_PHONE || _ues.age > 60;
         var now = Time.now().value();
         var dn = ((t.hour % 12) + t.min / 60.0) * 30;
-        drawHosts(dc, cx, d);
         drawOutage(dc, cx, d, now, dn);
         drawRing(dc, cx, d, now, dn);
+        drawHosts(dc, cx, d);
         drawTop(dc, cx, d);
         drawCards(dc, cx, d, now);
     }
@@ -369,20 +369,47 @@ class AuroraView extends WatchUi.WatchFace {
         dc.setPenWidth(1);
     }
 
-    // One slot ["name", [member states]] as equal segments; states 1 up, 0 down, 2 off on purpose (left dark), 3 unknown.
+    // One slot ["name", [member states], optional "down"] as equal segments; states 1 up, 0 down, 2 off on purpose (left dark), 3 unknown.
     private function drawGroup(dc as Dc, x as Number, y as Number, k as Number, g as Object, aod as Boolean) as Void {
-        var ms = g instanceof Array && g.size() > 1 ? g[1] : null;
+        if (!(g instanceof Array) || g.size() < 2) { return; }
+        var ms = g[1];
         if (!(ms instanceof Array) || ms.size() == 0) { return; }
         var n = ms.size();
         var gap = Math.min(1.2, 5.0 / n);
         var seg = (22 - gap * (n - 1)) / n;
+        var down = false;
         for (var i = 0; i < n; i++) {
             var st = ms[i];
+            if (st == 0) { down = true; }
             if (aod ? st != 0 : (st != 0 && st != 1 && st != 3)) { continue; }
             var a0 = k * 30 - 11 + i * (seg + gap);
             dc.setPenWidth(st == 0 && !aod ? 7 : 5);
             dc.setColor(aod ? 0xa03844 : dimmed(st == 0 ? RED : (st == 1 ? 0x56626e : 0x2c333b)), Graphics.COLOR_TRANSPARENT);
             arcAt(dc, x, y, 225, a0, a0 + seg);
+        }
+        if (down && (_tiny instanceof Graphics.VectorFont)) {
+            var lab = g.size() > 2 && g[2] instanceof String ? (g[2] as String) : (g[0] instanceof String ? (g[0] as String) : "");
+            if (lab.length() > 0) {
+                var mid = k * 30;
+                var ccw = mid > 90 && mid < 270;
+                var shift = !aod && inOutage(mid);
+                var r = (shift ? 199 : 215) - (ccw ? 0 : 13);
+                if (!aod) {
+                    var br = shift ? 193 : 209;
+                    var half = (dc.getTextWidthInPixels(lab, _tiny) + 6) / br.toFloat() * 28.65;
+                    if (!shift) {
+                        _outSpan.addAll([mid - half, mid + half]);
+                    } else {
+                        dc.setPenWidth(14);
+                        dc.setColor(Graphics.COLOR_BLACK, Graphics.COLOR_TRANSPARENT);
+                        arcAt(dc, x, y, br, mid - half, mid + half);
+                        dc.setPenWidth(1);
+                    }
+                }
+                dc.setColor(aod ? 0xa03844 : dimmed(RED), Graphics.COLOR_TRANSPARENT);
+                dc.drawRadialText(x, y, _tiny, lab, Graphics.TEXT_JUSTIFY_CENTER, 90 - mid, r,
+                    ccw ? Graphics.RADIAL_TEXT_DIRECTION_COUNTER_CLOCKWISE : Graphics.RADIAL_TEXT_DIRECTION_CLOCKWISE);
+            }
         }
     }
 
