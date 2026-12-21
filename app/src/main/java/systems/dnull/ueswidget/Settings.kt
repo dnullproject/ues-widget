@@ -78,6 +78,13 @@ fun inboxAction(baseUrl: String, apiKey: String, id: Int, action: String, body: 
     if (code !in 200..299 && code != 409) error("HTTP $code")
 }
 
+/** POSTs a journal entry; 201 (or any 2xx) counts as ok. */
+fun postJournal(baseUrl: String, apiKey: String, text: String, source: String = "shade") {
+    val body = JSONObject().put("text", text).put("source", source).toString()
+    val code = postCode(baseUrl, apiKey, "/api/journal", body).first
+    if (code !in 200..299) error("HTTP $code")
+}
+
 private const val CHUNK_BYTES = 48 * 1024
 
 /**
