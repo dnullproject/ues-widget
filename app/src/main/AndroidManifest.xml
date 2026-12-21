@@ -59,6 +59,10 @@
             android:exported="false" />
 
         <receiver
+            android:name=".JournalReplyReceiver"
+            android:exported="false" />
+
+        <receiver
             android:name=".ReminderReceiver"
             android:exported="false" />
 

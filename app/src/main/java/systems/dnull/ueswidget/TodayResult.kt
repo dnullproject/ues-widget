@@ -12,6 +12,8 @@ data class TodayItem(
     val status: String,
     val startTime: String?,
     val sp: Int = 0,
+    val endTime: String? = null,
+    val durationMin: Int? = null,
 )
 
 /** A calendar event of today; [start]/[end] are local HH:mm. */
@@ -53,7 +55,9 @@ fun parseToday(json: String, zone: ZoneId = ZoneId.systemDefault()): TodayResult
         val status = o.optString("status")
         if (status !in SHOWN) return@mapNotNull null
         val startTime = o.str("start_time") ?: o.str("scheduled_date")?.takeIf { 'T' in it }?.let { localHm(it, zone) }
-        TodayItem(o.optString("page_id"), o.optString("title"), status, startTime, o.int("sp") ?: 0)
+        val endTime = o.str("end_time")?.let { if ('T' in it) localHm(it, zone) else it.take(5) }
+        val durationMin = o.int("duration_min")
+        TodayItem(o.optString("page_id"), o.optString("title"), status, startTime, o.int("sp") ?: 0, endTime, durationMin)
     }
     val next = root.optJSONObject("next_event")?.let { e ->
         e.str("start")?.let { NextEvent(localHm(it, zone), e.optString("title")) }
@@ -115,7 +119,7 @@ fun hoursLabel(h: Double): String {
 
 fun stepsLabel(n: Int): String = if (n < 1000) "$n" else "%.1fk".format(java.util.Locale.ROOT, n / 1000.0)
 
-private fun parseHm(s: String?): LocalTime? =
+internal fun parseHm(s: String?): LocalTime? =
     if (s == null || s.length < 5) null
     else try { LocalTime.parse(s.take(5)) } catch (_: Exception) { null }
 

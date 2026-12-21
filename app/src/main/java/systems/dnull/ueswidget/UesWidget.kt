@@ -106,9 +106,11 @@ suspend fun refresh(context: Context, id: GlanceId) {
     redraw(context, id)
 }
 
-suspend fun refreshAll(context: Context) {
-    latest = loadSnapshot(context)
+suspend fun refreshAll(context: Context): TodayResult? {
+    val snap = loadSnapshot(context)
+    latest = snap
     GlanceAppWidgetManager(context).getGlanceIds(UesWidget::class.java).forEach { redraw(context, it) }
+    return snap.result
 }
 
 // A Glance update alone would reuse what the running session already holds; the tick makes it pick up `latest`.

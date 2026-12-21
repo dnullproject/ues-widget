@@ -12,8 +12,8 @@ android {
         applicationId = "systems.dnull.ueswidget"
         minSdk = 26
         targetSdk = 35
-        versionCode = (System.getenv("VERSION_CODE") ?: "1").toInt()
-        versionName = System.getenv("VERSION_NAME") ?: "0.0.0-dev"
+        versionCode = (System.getenv("VERSION_CODE") ?: "2").toInt()
+        versionName = System.getenv("VERSION_NAME") ?: "0.15.0-dev"
     }
 
     // Release is signed only when CI provides a keystore; otherwise it stays unsigned.

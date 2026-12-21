@@ -1,8 +1,5 @@
 package systems.dnull.ueswidget
 
-import android.app.Notification
-import android.app.NotificationChannel
-import android.app.NotificationManager
 import android.app.Service
 import android.appwidget.AppWidgetManager
 import android.content.BroadcastReceiver
@@ -24,7 +21,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
-private const val CHANNEL = "refresh"
 private const val INTERVAL_MS = 60_000L
 
 /**
@@ -43,16 +39,9 @@ class RefreshService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        val nm = getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(NotificationChannel(CHANNEL, "Оновлення віджета", NotificationManager.IMPORTANCE_MIN))
-        val n = Notification.Builder(this, CHANNEL)
-            .setSmallIcon(android.R.drawable.ic_popup_sync)
-            .setContentTitle("UES Widget")
-            .setContentText("Оновлюю щохвилини, поки екран увімкнено")
-            .setOngoing(true)
-            .build()
-        if (Build.VERSION.SDK_INT >= 34) startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-        else startForeground(1, n)
+        val n = NowNotifier.initialNotification(this)
+        if (Build.VERSION.SDK_INT >= 34) startForeground(NowNotifier.NOTIFICATION_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        else startForeground(NowNotifier.NOTIFICATION_ID, n)
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_ON)
             addAction(Intent.ACTION_SCREEN_OFF)
@@ -78,7 +67,8 @@ class RefreshService : Service() {
         loop = scope.launch {
             while (isActive) {
                 try {
-                    refreshAll(applicationContext)
+                    val today = refreshAll(applicationContext)
+                    NowNotifier.updateIfChanged(applicationContext, today)
                 } catch (e: Exception) {
                     if (e is kotlinx.coroutines.CancellationException) throw e
                     Log.w(TAG, "refresh failed", e)
