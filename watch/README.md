@@ -122,7 +122,7 @@ GET <baseUrl>/api/voice-notes/status?ids=<id>,<id>    (max 20 ids)    header X-A
 {"notes": [{"id": "<id>", "state": "filed" | "junk" | "processing" | "missing", "title": "<task title or null>"}]}
 ```
 
-Asked only when notes are waiting: on every background run, about every 15 s while the app shows the result, at the
+Asked only when notes are waiting: on every background run, about every 15 s while the app shows the result, every 30 s while it is open and idle, at the
 start of a recording and on START in the Queue page. `filed` / `junk` erase the audio; `missing` sends the note again
 from seq 0 (the server accepts repeats); `processing`, 404 (older server) and any other answer keep it.
 

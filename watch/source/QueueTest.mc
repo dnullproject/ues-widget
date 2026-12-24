@@ -352,6 +352,26 @@ function checkMarkOnlyForFiled(logger as Test.Logger) as Boolean {
     return true;
 }
 
+// the background yields to an open app, so the idle app itself must seal, send and confirm
+(:test)
+function openAppKeepsTheQueueMoving(logger as Test.Logger) as Boolean {
+    T.tReset();
+    var session = new NoteSession();
+    var s = new T.FakeSender(session.method(:onIdle));
+    session.sender = s;
+    T.tNote("a", 1, false, 600); // unfinished: used to block "b" while the app stayed open
+    T.tNote("b", 1, true, 300);
+    session.onTick();
+    Test.assertEqual(s.last()["note_id"], "a");
+    s.reply(201, null);
+    Test.assertEqual(s.last()["note_id"], "b");
+    s.reply(201, null);
+    Test.assertEqual(s.waiting().size(), 2);
+    session.deleteOne("b"); // the one picked in the menu, not whatever is first now
+    Test.assert(!T.tAudio("b") && T.tAudio("a"));
+    return true;
+}
+
 (:test)
 function everyScreenDraws(logger as Test.Logger) as Boolean {
     T.tReset();

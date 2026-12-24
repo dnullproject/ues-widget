@@ -34,7 +34,7 @@ class NoteSession {
     private var _startMs as Number = 0;
     private var _dur as Number = 0;
     private var _deadlineMs as Number = 0; // ST_STOPPING: finish anyway; ST_DONE/JUNK/FAIL/ERR: exit
-    private var _askMs as Number = 0; // ST_WAIT: next status request
+    private var _askMs as Number = System.getTimer(); // ST_WAIT: next status request; ST_IDLE: next queue run
     private var _timer as Timer.Timer = new Timer.Timer();
     private var _nextRing as Number = 0; // System.getTimer() ms of the next alarm buzz
     private var _fgAt as Number = 0; // Time.now() of the last "fgAt" write
@@ -96,12 +96,10 @@ class NoteSession {
         sender.sync();
     }
 
-    // Owner's delete menu (confirmed): pend and held notes, oldest first
-    function deleteFirst() as Void {
-        var p = sender.ids();
-        p.addAll(sender.held());
-        if (p.size() > 0 && !recording()) {
-            sender.erase(p[0]); // allowed: explicit owner action
+    // Owner's delete menu (confirmed). id is taken when the menu opens: the queue may move on while the owner decides
+    function deleteOne(id as String) as Void {
+        if (!recording()) {
+            sender.erase(id); // allowed: explicit owner action
             forget();
         }
     }
@@ -282,6 +280,12 @@ class NoteSession {
         } else if (state == ST_WAIT && now >= _askMs) {
             _askMs = now + 15000;
             sender.sync();
+        } else if (state == ST_IDLE && now >= _askMs) { // the background yields while the app is open: do its job here
+            _askMs = now + 30000;
+            sender.seal(0);
+            if (sender.ids().size() > 0) {
+                sender.sync();
+            }
         }
         if (!recording() && now >= _nextRing && uesDue().size() > 0) { // due alarm: buzz now and every 10 s until dismissed
             _nextRing = now + 10000;
@@ -666,10 +670,12 @@ class UesDelegate extends WatchUi.BehaviorDelegate {
     // long-press UP on the Queue page
     function onMenu() as Boolean {
         if (_s.page == PG_QUEUE && !_s.recording() && _s.sender.ids().size() + _s.sender.held().size() > 0) {
+            var p = _s.sender.ids();
+            p.addAll(_s.sender.held());
             var m = new WatchUi.Menu2({:title => "Queue"});
             m.addItem(new WatchUi.MenuItem("Видалити першу", null, :first, {}));
             m.addItem(new WatchUi.MenuItem("Видалити все", null, :all, {}));
-            WatchUi.pushView(m, new UesMenuDelegate(_s), WatchUi.SLIDE_UP);
+            WatchUi.pushView(m, new UesMenuDelegate(_s, p[0]), WatchUi.SLIDE_UP);
         }
         return true;
     }
@@ -677,33 +683,35 @@ class UesDelegate extends WatchUi.BehaviorDelegate {
 
 class UesMenuDelegate extends WatchUi.Menu2InputDelegate {
     private var _s as NoteSession;
+    private var _id as String;
 
-    function initialize(s as NoteSession) {
+    function initialize(s as NoteSession, id as String) {
         Menu2InputDelegate.initialize();
         _s = s;
+        _id = id;
     }
 
     function onSelect(item as WatchUi.MenuItem) as Void {
         var first = item.getId() == :first;
         WatchUi.switchToView(new WatchUi.Confirmation(first ? "Видалити першу?" : "Видалити все?"),
-            new UesConfirmDelegate(_s, first), WatchUi.SLIDE_IMMEDIATE);
+            new UesConfirmDelegate(_s, first ? _id : null), WatchUi.SLIDE_IMMEDIATE);
     }
 }
 
 class UesConfirmDelegate extends WatchUi.ConfirmationDelegate {
     private var _s as NoteSession;
-    private var _first as Boolean;
+    private var _id as String?; // null = delete all
 
-    function initialize(s as NoteSession, first as Boolean) {
+    function initialize(s as NoteSession, id as String?) {
         ConfirmationDelegate.initialize();
         _s = s;
-        _first = first;
+        _id = id;
     }
 
     function onResponse(response as WatchUi.Confirm) as Boolean {
         if (response == WatchUi.CONFIRM_YES) {
-            if (_first) {
-                _s.deleteFirst();
+            if (_id != null) {
+                _s.deleteOne(_id as String);
             } else {
                 _s.deleteAll();
             }
