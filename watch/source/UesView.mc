@@ -13,9 +13,11 @@ import Toybox.Time.Gregorian;
 import Toybox.Timer;
 import Toybox.WatchUi;
 
-enum NoteState { ST_IDLE, ST_REC, ST_STOPPING, ST_SENDING, ST_DONE, ST_FAIL, ST_ERR }
+// ST_WAIT: the server has the note, the task is not confirmed yet; ST_DONE: confirmed; ST_JUNK: no speech in it
+enum NoteState { ST_IDLE, ST_REC, ST_STOPPING, ST_SENDING, ST_WAIT, ST_DONE, ST_JUNK, ST_FAIL, ST_ERR }
 enum { PG_REC, PG_QUEUE, PG_STATUS, PG_COUNT }
 
+(:background)
 const NOTE_MAX_S = 180; // auto-stop
 const NOTE_CHUNK = 6000; // raw bytes per upload chunk
 
@@ -25,12 +27,14 @@ class NoteSession {
     var state as NoteState = ST_IDLE;
     var page as Number = PG_REC; // UI page, kept here so the view and delegate share it
     var err as String = "";
+    var full as Boolean = false; // Storage filled up during this recording
     var sender as NoteSender;
     private var _id as String = "";
     private var _buf as ByteArray = []b;
     private var _startMs as Number = 0;
     private var _dur as Number = 0;
-    private var _deadlineMs as Number = 0; // ST_STOPPING: finish anyway; ST_DONE/FAIL/ERR: exit
+    private var _deadlineMs as Number = 0; // ST_STOPPING: finish anyway; ST_DONE/JUNK/FAIL/ERR: exit
+    private var _askMs as Number = 0; // ST_WAIT: next status request
     private var _timer as Timer.Timer = new Timer.Timer();
     private var _nextRing as Number = 0; // System.getTimer() ms of the next alarm buzz
     private var _fgAt as Number = 0; // Time.now() of the last "fgAt" write
@@ -38,7 +42,8 @@ class NoteSession {
     function initialize() {
         sender = new NoteSender(method(:onIdle));
         fgPing();
-        sender.sealUnfinished();
+        sender.reconcile(true);
+        sender.seal(0);
         _timer.start(method(:onTick), 500, true);
         Math.srand(System.getTimer() + Time.now().value());
     }
@@ -49,6 +54,7 @@ class NoteSession {
         _buf = []b;
         _dur = 0;
         err = "";
+        full = false;
         // [format, fallback format]: Opus in Ogg is ~10x smaller than LPCM
         var fmts = [
             [{:containerFormat => Audio.CONTAINER_OGG, :codec => Audio.CODEC_OPUS, :frequency => Audio.FREQ_16_KHZ, :channels => Audio.CHANNEL_MONO}, "ogg_opus"],
@@ -80,13 +86,14 @@ class NoteSession {
     // Queue page: START. Pumps now; held notes are requeued and a note left unfinished by a crash is sealed first.
     function retry() as Void {
         if (!recording()) {
+            sender.reconcile(true);
             sender.unhold();
-            sender.sealUnfinished();
-            if (sender.ids().size() > 0) {
+            sender.seal(0);
+            if (sender.next() != null) {
                 state = ST_SENDING;
             }
         }
-        sender.pump();
+        sender.sync();
     }
 
     // Owner's delete menu (confirmed): pend and held notes, oldest first
@@ -95,6 +102,7 @@ class NoteSession {
         p.addAll(sender.held());
         if (p.size() > 0 && !recording()) {
             sender.erase(p[0]); // allowed: explicit owner action
+            forget();
         }
     }
 
@@ -107,6 +115,14 @@ class NoteSession {
         for (var i = 0; i < p.size(); i++) {
             sender.erase(p[i]); // allowed: explicit owner action
         }
+        forget();
+    }
+
+    // the owner deleted the note whose confirmation was on screen
+    private function forget() as Void {
+        if (state == ST_WAIT && sender.meta(sender.watch) == null) {
+            state = ST_IDLE;
+        }
     }
 
     private function begin(f as AudioFormat, name as String) as Void {
@@ -115,7 +131,13 @@ class NoteSession {
                 :format => f, :windowSize => 4096, :windowFilledBehavior => Capture.WINDOW_FILLED_CONTINUE, :filters => []
             });
             _id = Time.now().value().toString() + "-" + (Math.rand() % 100000).format("%05d");
-            sender.create(_id, name, Time.now().value());
+            if (!sender.create(_id, name, Time.now().value())) {
+                full = true;
+                fail("Пам'ять повна");
+                return;
+            }
+            sender.watch = _id;
+            sender.verdict = null;
             state = ST_REC;
             _startMs = System.getTimer();
             Capture.start();
@@ -124,7 +146,7 @@ class NoteSession {
             return;
         }
         buzz();
-        sender.pump(); // retry notes left over from an earlier failure while this one records
+        sender.sync(); // confirm (frees Storage) and retry earlier notes while this one records
     }
 
     function elapsed() as Number {
@@ -145,7 +167,7 @@ class NoteSession {
     }
 
     function onData(audioData as ByteArray) as Void {
-        if (state != ST_REC && state != ST_STOPPING) {
+        if ((state != ST_REC && state != ST_STOPPING) || full) { // after a failed write: no gaps in the audio
             return;
         }
         _buf.addAll(audioData);
@@ -178,6 +200,7 @@ class NoteSession {
             :toRepresentation => StringUtil.REPRESENTATION_STRING_BASE64
         }) as String;
         if (!sender.addChunk(_id, b64, raw.size())) { // Storage full
+            full = true;
             _buf = []b;
             if (state == ST_REC) {
                 stop();
@@ -198,11 +221,17 @@ class NoteSession {
             _buf = []b;
         }
         if (sender.removeEmpty(_id)) { // removed only when it holds no audio
-            fail("Nothing recorded");
+            fail(full ? "Пам'ять повна" : "Nothing recorded");
             return;
         }
-        sender.finish(_id, _dur);
+        full = !sender.finish(_id, _dur) || full;
+        sender.reconcile(true); // in case a background run that was already going rewrote "pend" under us
         state = ST_SENDING;
+        if (full) { // an error, never a check mark; what was stored is still sent
+            err = "Пам'ять повна";
+            state = ST_ERR;
+            _deadlineMs = System.getTimer() + 5000;
+        }
         sender.pump();
     }
 
@@ -215,21 +244,27 @@ class NoteSession {
         _deadlineMs = System.getTimer() + 3000;
     }
 
-    // Queue went idle (all sent, waiting for a chunk, or a request failed)
+    // Queue went idle. The check mark only for "filed" about the note just recorded.
     function onIdle() as Void {
-        if (state != ST_SENDING) {
+        if (state != ST_SENDING && state != ST_WAIT) {
             return;
         }
-        if (sender.failed) {
-            state = ST_FAIL;
-            _deadlineMs = System.getTimer() + 3000;
-        } else if (sender.ids().size() == 0 && sender.held().size() > 0) {
-            state = ST_FAIL; // nothing left to send automatically, but held notes need the owner
-            _deadlineMs = System.getTimer() + 3000;
-        } else if (sender.ids().size() == 0) {
-            state = ST_DONE;
-            _deadlineMs = System.getTimer() + 2000;
+        var m = sender.meta(sender.watch);
+        if (sender.verdict != null) {
+            state = (sender.verdict as String).equals("filed") ? ST_DONE : ST_JUNK;
+            sender.verdict = null;
+            _deadlineMs = System.getTimer() + 5000;
             buzz();
+        } else if (m != null && m["w"] == true) {
+            if (state != ST_WAIT) {
+                state = ST_WAIT;
+                _askMs = System.getTimer() + 15000;
+            }
+        } else if (sender.failed || (sender.next() == null && sender.held().size() > 0)) {
+            state = ST_FAIL; // not sent, or held notes need the owner
+            _deadlineMs = System.getTimer() + 3000;
+        } else if (sender.next() == null) {
+            state = ST_IDLE; // Queue page retry: nothing left to send
         }
     }
 
@@ -242,8 +277,11 @@ class NoteSession {
             stop();
         } else if (state == ST_STOPPING && now >= _deadlineMs) {
             finish(); // onComplete never came
-        } else if ((state == ST_DONE || state == ST_FAIL || state == ST_ERR) && now >= _deadlineMs) {
+        } else if ((state == ST_DONE || state == ST_JUNK || state == ST_FAIL || state == ST_ERR) && now >= _deadlineMs) {
             state = ST_IDLE;
+        } else if (state == ST_WAIT && now >= _askMs) {
+            _askMs = now + 15000;
+            sender.sync();
         }
         if (!recording() && now >= _nextRing && uesDue().size() > 0) { // due alarm: buzz now and every 10 s until dismissed
             _nextRing = now + 10000;
@@ -345,7 +383,7 @@ function uesAck() as Void {
     for (var i = 0; i < due.size(); i++) {
         l.add((due[i] as Array)[0]);
     }
-    Application.Storage.setValue("alAck", (l.size() > 20) ? l.slice(l.size() - 20, null) : l);
+    uesPut("alAck", (l.size() > 20) ? l.slice(l.size() - 20, null) : l);
 }
 
 // HH:mm of a Storage timestamp, "--:--" when never
@@ -428,18 +466,22 @@ class UesView extends WatchUi.View {
 
     private function drawQueue(dc as Dc, w as Number, h as Number) as Void {
         var mid = Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER;
-        var p = _s.sender.ids();
-        var n = p.size() - (_s.recording() ? 1 : 0); // the note being recorded is not "unsent" yet
+        var wn = _s.sender.waiting().size();
+        var n = _s.sender.ids().size() - wn - (_s.recording() ? 1 : 0); // the note being recorded is not "unsent" yet
         var hn = _s.sender.held().size();
-        dc.setColor(n + hn > 0 ? Graphics.COLOR_ORANGE : Graphics.COLOR_GREEN, Graphics.COLOR_TRANSPARENT);
+        dc.setColor(n + hn + wn > 0 ? Graphics.COLOR_ORANGE : Graphics.COLOR_GREEN, Graphics.COLOR_TRANSPARENT);
         dc.drawText(w / 2, h * 22 / 100, (hn > 0) ? Graphics.FONT_SMALL : Graphics.FONT_MEDIUM,
             "Черга " + n + ((hn > 0) ? " · відкладено " + hn : ""), mid);
         dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
-        var m = (p.size() == 0) ? null : _s.sender.meta(p[0]);
+        if (wn > 0) {
+            dc.drawText(w / 2, h * 31 / 100, Graphics.FONT_XTINY, "чекають підтвердження: " + wn, mid);
+        }
+        var id = _s.sender.next();
+        var m = (id == null) ? null : _s.sender.meta(id);
         if (m != null) {
             var total = m["b"] as Number;
             var sent = (m["n"] as Number) * NOTE_CHUNK;
-            dc.drawText(w / 2, h * 38 / 100, Graphics.FONT_SMALL,
+            dc.drawText(w / 2, h * 40 / 100, Graphics.FONT_SMALL,
                 (total < 0) ? (m["n"] as Number) + "/" + (m["c"] as Number) + " ch" : ((sent > total) ? total : sent) + "/" + total + " B", mid);
         }
         var code = Application.Storage.getValue("noteCode");
@@ -533,18 +575,34 @@ class UesView extends WatchUi.View {
             arc(dc, edge - 4, 6, (p[1] == 0) ? 0.0 : p[0].toFloat() / p[1]);
             dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
             dc.drawText(w / 2, h / 2, Graphics.FONT_MEDIUM, "Sending " + p[0] + "/" + p[1], mid);
+        } else if (st == ST_WAIT) {
+            dc.setColor(0x00D0B0, Graphics.COLOR_TRANSPARENT);
+            dc.drawText(w / 2, h * 44 / 100, Graphics.FONT_SMALL, "Отримано,", mid);
+            dc.drawText(w / 2, h * 56 / 100, Graphics.FONT_SMALL, "створюю задачу…", mid);
         } else if (st == ST_DONE) {
             dc.setColor(Graphics.COLOR_GREEN, Graphics.COLOR_TRANSPARENT);
             dc.setPenWidth(h / 16); // a font glyph for a check mark is not guaranteed
-            dc.drawLine(w * 30 / 100, h * 52 / 100, w * 44 / 100, h * 66 / 100);
-            dc.drawLine(w * 44 / 100, h * 66 / 100, w * 72 / 100, h * 34 / 100);
+            dc.drawLine(w * 30 / 100, h * 44 / 100, w * 44 / 100, h * 58 / 100);
+            dc.drawLine(w * 44 / 100, h * 58 / 100, w * 72 / 100, h * 26 / 100);
+            dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
+            var t = Graphics.fitTextToArea(_s.sender.title, Graphics.FONT_XTINY, w * 70 / 100, h * 22 / 100, true);
+            if (t != null) {
+                dc.drawText(w / 2, h * 73 / 100, Graphics.FONT_XTINY, t, mid);
+            }
+        } else if (st == ST_JUNK) {
+            dc.setColor(Graphics.COLOR_ORANGE, Graphics.COLOR_TRANSPARENT);
+            dc.drawText(w / 2, h / 2, Graphics.FONT_SMALL, "Мову не розпізнано", mid);
         } else if (st == ST_FAIL) {
             dc.setColor(Graphics.COLOR_ORANGE, Graphics.COLOR_TRANSPARENT);
-            dc.drawText(w / 2, h * 44 / 100, Graphics.FONT_MEDIUM, "Not sent", mid);
-            dc.drawText(w / 2, h * 58 / 100, Graphics.FONT_SMALL, (_s.sender.held().size() > 0) ? "held: see Queue" : "will retry (" + _s.sender.lastCode + ")", mid);
+            dc.drawText(w / 2, h * 36 / 100, Graphics.FONT_SMALL, "Збережено", mid);
+            dc.drawText(w / 2, h * 48 / 100, Graphics.FONT_SMALL, "на годиннику", mid);
+            dc.drawText(w / 2, h * 64 / 100, Graphics.FONT_XTINY, (_s.sender.held().size() > 0) ? "held: see Queue" : "надішлю пізніше (" + _s.sender.lastCode + ")", mid);
         } else {
             dc.setColor(Graphics.COLOR_RED, Graphics.COLOR_TRANSPARENT);
             dc.drawText(w / 2, h / 2, Graphics.FONT_MEDIUM, _s.err, mid);
+            if (_s.full && _s.sender.ids().size() > 0) {
+                dc.drawText(w / 2, h * 63 / 100, Graphics.FONT_XTINY, "записане збережено", mid);
+            }
         }
         var n = _s.sender.ids().size() + _s.sender.held().size() - (_s.recording() ? 1 : 0);
         if (n > 0) { // notes still queued on the watch
