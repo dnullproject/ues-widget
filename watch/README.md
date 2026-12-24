@@ -10,13 +10,13 @@ permissions AudioInput, Background, Communications, SensorHistory.
 
 - Glance (watch-app "super app" glance): `UES ?` when the last successful alarms fetch is older than 60 min (server unreachable); `UES ! <n>` when the server reports `ues.ok = false` (`n` problems; `!` is used because `Roboto-Regular` lacks `✗`); otherwise `BB <level> · Q <n>` (Q only when notes are queued) or `BB <level> · ⏰ HH:MM` when an alarm fires within 60 min.
 - Background, every 5 min (always registered at app start): (0) fire due watch alarms, (a) POST the newest Body Battery
-  sample, (b) fetch alarms (at most every 25 min), (c) upload the voice-note queue. One web request at a time.
+  sample, (b) fetch alarms (at most every 25 min), (c) confirm and upload the voice-note queue. One web request at a time.
 - Foreground, three pages switched with UP/DOWN:
 
 | Page | START | Other keys |
 |------|-------|------------|
 | Record | idle: start recording (nothing records on open); recording: stop and queue | BACK while recording: stop and queue (audio is never dropped); BACK otherwise leaves the app |
-| Queue (unsent count, bytes sent/total of the oldest note, last reply code, last hold reason; "Черга n · відкладено h") | retry now | MENU (long-press UP): delete first / delete all, each with a confirmation |
+| Queue (unsent count, notes waiting for confirmation, bytes sent/total of the oldest unsent note, last reply code, last hold reason; "Черга n · відкладено h") | retry now | MENU (long-press UP): delete first / delete all, each with a confirmation |
 | Status (version, phone connected, UES health — first problem text or "UES ok" + age of last successful fetch, last BB send time + level + HTTP code, last complete note time, alarm count + next, last alarm fetch time + code) | nothing | |
 
 Playback of recordings is not possible (Connect IQ cannot play captured audio).
@@ -56,32 +56,50 @@ GET <baseUrl>/api/alarms?channel=watch&hours=24        header X-API-Key: <apiKey
 ## Voice notes
 
 Recording auto-stops after 3 minutes. Screen is pure black (AMOLED): a pulsing red ring while recording, a thin teal arc
-for sync progress, a green check when done. A note that fails to upload stays in `Application.Storage` and is retried by
-the background event every 5 minutes, on START in the Queue page, and on the next recording.
+for sync progress. A note that fails to upload stays in `Application.Storage` and is retried by the background event
+every 5 minutes, on START in the Queue page, and on the next recording. What the screen says after recording:
+
+| Screen | Meaning |
+|--------|---------|
+| Збережено на годиннику | not sent yet (no phone, server error); retried later |
+| Отримано, створюю задачу… | the server has the audio (201); the task is not confirmed yet |
+| green check + task title | the server says `filed`: the task exists |
+| Мову не розпізнано | `junk`: no speech found; the server keeps the audio and tells the owner |
+| Пам'ять повна | Storage filled up: recording stopped early, what was stored is kept and sent |
 
 ### Delivery guarantee
 
-A recorded note's audio is deleted from the watch only (a) after the server answered 201 (it commits the assembled audio
-to its DB first), or (b) when the owner deletes it from the Queue page menu (with confirmation). A note with zero stored
-chunks is also removed (nothing to lose). Anything else that used to drop a note (HTTP 400, a 409 that keeps repeating,
-missing meta or chunk) now parks it in Storage `held`: audio and meta stay, it is not sent and does not block the queue.
-START on the Queue page moves held notes back to the end of the queue, restarting from chunk 0. The glance Q counts
-queued and held notes. While the app is open it writes Storage `fgAt`; the background service then leaves the queue
-alone (two processes writing `pend` would lose updates). A chunk written but not yet counted when the app died is
-recovered on the next start (the note then sends without `total_bytes`).
+A recorded note's audio is deleted from the watch only (a) after the server confirmed for that id that it became a
+task (`filed`) or held no speech (`junk`), or (b) when the owner deletes it from the Queue page menu (with
+confirmation). A 201 alone deletes nothing: the note is marked as waiting (meta `w`), keeps its audio and no longer
+blocks the queue. A note with zero stored chunks is also removed (nothing to lose). HTTP 400, a 409 that keeps
+repeating, a missing meta or chunk park a note in Storage `held`: audio and meta stay, it is not sent and does not
+block the queue. START on the Queue page moves held notes back to the end of the queue, restarting from chunk 0. The
+glance Q counts all notes on the watch (unsent, waiting and held).
+
+- Every created id is also written to Storage `made`, before its first chunk; only the open app rewrites that list.
+  On app start and on every background run, an id from `made` that has audio but is in neither `pend` nor `held` is
+  put back into `pend`. Connect IQ cannot list Storage keys, so audio orphaned by a version before 0.7.0 is not found.
+- While the app is open it writes Storage `fgAt` and the background leaves the queue alone; a background run that
+  was already going stops before its next write.
+- The background seals and sends a note whose recording never finished, once the app is closed and the note is older
+  than 210 s (a recording stops at 180 s). A chunk written but not yet counted is recovered (the note then sends
+  without `total_bytes`).
+- A full Storage never crashes the app: failed writes are reported and retried later.
 
 **Uninstalling or deleting the app from the watch wipes its Storage, including unsent notes.** Check that the Queue page
-shows 0 (nothing queued or held) before replacing or removing the app.
+shows 0 (nothing queued, waiting or held) before replacing or removing the app.
 
 ## Audio
 
 Preferred: Ogg/Opus, 16 kHz mono. Fallback when `Capture.isFormatSupported` says no: WAV/LPCM 8 kHz mono (16-bit, about
-16 KB/s, so a long note may hit the Storage limit and stops early). The chosen name goes to the server as `format`
+16 KB/s, so a long note may hit the Storage limit and stops early). Notes waiting for confirmation hold their audio,
+so Storage can carry several at once. The chosen name goes to the server as `format`
 (`ogg_opus` or `wav_lpcm`). Capture only works in the foreground.
 
 Memory: audio is never held in RAM beyond about two chunks (~6 KB raw each, base64-encoded straight into
-`Application.Storage`), so the 768 KB app limit does not depend on the codec bitrate. Chunks are deleted when the server
-answers 201 (complete) or the owner deletes the note. If Storage fills up, recording stops early and sends what it has.
+`Application.Storage`), so the 768 KB app limit does not depend on the codec bitrate. Chunks are deleted as described
+under Delivery guarantee.
 
 ## Upload
 
@@ -92,9 +110,21 @@ POST <baseUrl>/api/voice-notes/chunk        header X-API-Key: <apiKey>
 ```
 
 One request in flight, chunks in order, uploading while still recording (the last chunk is held back until stop so it can
-carry `last`). 202/200 = next chunk, 201 = note complete and verified by the server (the only thing that deletes the chunks; a 2xx other than 201 on the last chunk counts as failed and is retried), 409 `{"missing":[..]}` = resume from the first
-missing seq (max 5 times), 400 = note dropped, anything else (401, 5xx, negative Garmin codes such as -104 = no phone)
+carry `last`). 202/200 = next chunk, 201 = note complete and verified by the server (now waiting for confirmation; a
+2xx other than 201 on the last chunk counts as failed and is retried), 409 `{"missing":[..]}` = resume from the first
+missing seq (max 5 times), 400 = note held, anything else (401, 5xx, negative Garmin codes such as -104 = no phone)
 = keep and retry later.
+
+### Confirmation
+
+```
+GET <baseUrl>/api/voice-notes/status?ids=<id>,<id>    (max 20 ids)    header X-API-Key: <apiKey>
+{"notes": [{"id": "<id>", "state": "filed" | "junk" | "processing" | "missing", "title": "<task title or null>"}]}
+```
+
+Asked only when notes are waiting: on every background run, about every 15 s while the app shows the result, every 30 s while it is open and idle, at the
+start of a recording and on START in the Queue page. `filed` / `junk` erase the audio; `missing` sends the note again
+from seq 0 (the server accepts repeats); `processing`, 404 (older server) and any other answer keep it.
 
 ## Settings and build
 
@@ -107,8 +137,9 @@ builds keyless, only to prove it compiles. A Connect IQ store (beta) install doe
 Install: connect the watch over USB, copy the `.prg` to `GARMIN/APPS/`, eject, open the app once (registers the
 background event). Assign it to a hot key under Settings -> System -> Hot Keys if wanted.
 
-Not verified on a real watch or the simulator (headless VM): the compile for `fenix847mm` is the only check. Unconfirmed on a
-real device: the `⏰` glyph in the glance and wake prompt, `requestApplicationWake` text length, background memory with 20 alarms.
+The queue logic has unit tests that run in the headless simulator (`just watch-test`, needs docker); the phone and
+server are faked. Not verified on a real watch. Unconfirmed on a real device: the Storage limit and writes to a full
+Storage, the `⏰` glyph in the glance and wake prompt, `requestApplicationWake` text length, background memory with 20 alarms.
 
 ## Battery
 

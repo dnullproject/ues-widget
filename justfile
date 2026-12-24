@@ -2,6 +2,10 @@
 watch-prg *devices:
     fnox exec -- watch/build.sh {{devices}}
 
+# Run the watch app's queue unit tests in the headless simulator (needs Connect IQ SDK, device files and docker)
+watch-test:
+    watch/test.sh
+
 # Run unit tests and build the debug APK in a throwaway Android SDK container (no local JDK/SDK needed); gradle args default to `test assembleDebug`
 build *args='test assembleDebug':
     mkdir -p ~/.cache/ues-widget-gradle ~/.cache/ues-widget-gradle-dist

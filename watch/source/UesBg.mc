@@ -7,7 +7,7 @@ import Toybox.System;
 import Toybox.Time;
 
 // Every 5 min: (0) fire due watch alarms locally, (a) POST the newest Body Battery sample if it is new,
-// (b) refresh the alarm list if the last fetch is > 25 min old, (c) pump the voice-note queue.
+// (b) refresh the alarm list if the last fetch is > 25 min old, (c) confirm and send the voice-note queue.
 // Sequential on purpose: one web request at a time keeps the 64 KB background memory low.
 (:background)
 class UesBg extends System.ServiceDelegate {
@@ -34,7 +34,7 @@ class UesBg extends System.ServiceDelegate {
             return;
         }
         Communications.makeWebRequest(
-            baseUrl() + "/api/body-battery",
+            uesBaseUrl() + "/api/body-battery",
             {"level" => _level, "timestamp" => _ts, "source" => "watch"},
             {
                 :method => Communications.HTTP_REQUEST_METHOD_POST,
@@ -61,15 +61,6 @@ class UesBg extends System.ServiceDelegate {
         } catch (e) {
         }
         alarms();
-    }
-
-    // strip a trailing slash so "<base>/" does not become "//api"
-    private function baseUrl() as String {
-        var url = Application.Properties.getValue("baseUrl") as String;
-        if (url.length() > 0 && url.substring(url.length() - 1, url.length()).equals("/")) {
-            url = url.substring(0, url.length() - 1);
-        }
-        return url;
     }
 
     // Storage "al" = [[fire_at, "HH:MM title", kind]...]. Fire each alarm that is due (up to 15 min late) once;
@@ -112,7 +103,7 @@ class UesBg extends System.ServiceDelegate {
             return;
         }
         Communications.makeWebRequest(
-            baseUrl() + "/api/alarms",
+            uesBaseUrl() + "/api/alarms",
             {"channel" => "watch", "hours" => "24"},
             {
                 :method => Communications.HTTP_REQUEST_METHOD_GET,
@@ -169,13 +160,8 @@ class UesBg extends System.ServiceDelegate {
     }
 
     private function notes() as Void {
-        var fg = Application.Storage.getValue("fgAt");
-        if (fg instanceof Number && Time.now().value() - (fg as Number) < 30) {
-            Background.exit(null); // the open app pumps itself; two writers of "pend" would lose updates
-            return;
-        }
         _sender = new NoteSender(method(:onIdle));
-        (_sender as NoteSender).pump(); // calls onIdle at once when the queue is empty
+        (_sender as NoteSender).background(); // calls onIdle at once when there is nothing to do or the app is open
     }
 
     function onIdle() as Void {
