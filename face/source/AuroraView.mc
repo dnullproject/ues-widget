@@ -234,7 +234,7 @@ class AuroraView extends WatchUi.WatchFace {
         drawCards(dc, cx, d, now);
     }
 
-    // Outage bands along r=214 with "HH:MM–HH:MM" radial text inside; "outage" is flat [s1, e1, s2, e2, ...].
+    // Outage bands along r=214 with "HH:MM–HH:MM" radial text inside, solid bright while the outage is on; "outage" is flat [s1, e1, s2, e2, ...].
     private function drawOutage(dc as Dc, cx as Number, d as Dictionary, now as Number, dn as Float) as Void {
         var o = d["outage"];
         for (var i = 0; o instanceof Array && i + 1 < o.size() && i < 8; i += 2) {
@@ -251,7 +251,8 @@ class AuroraView extends WatchUi.WatchFace {
         var a1 = dn + (ce - now) / 120.0;
         _outSpan.addAll([a0, a1]);
         dc.setPenWidth(18);
-        dc.setColor(dimmed(0x3d2a0c), Graphics.COLOR_TRANSPARENT);
+        var active = os <= now; // the servers are down with the grid, so data is stale exactly then: never dim this one
+        dc.setColor(active ? 0xff9500 : dimmed(0x3d2a0c), Graphics.COLOR_TRANSPARENT);
         arc(dc, cx, 214, a0, a1);
         dc.setPenWidth(1);
         var lab = hm(os) + "–" + hm(oe);
@@ -259,7 +260,7 @@ class AuroraView extends WatchUi.WatchFace {
         if (a1 - a0 >= need && (_tiny instanceof Graphics.VectorFont)) {
             var mid = (a0 + a1) / 2.0;
             var m = mid - 360 * Math.floor(mid / 360);
-            dc.setColor(dimmed(AMBER), Graphics.COLOR_TRANSPARENT);
+            dc.setColor(active ? 0x1a0e00 : dimmed(AMBER), Graphics.COLOR_TRANSPARENT);
             dc.drawRadialText(cx, cx, _tiny, lab, Graphics.TEXT_JUSTIFY_CENTER, 90 - mid, 214,
                 m > 90 && m < 270 ? Graphics.RADIAL_TEXT_DIRECTION_COUNTER_CLOCKWISE : Graphics.RADIAL_TEXT_DIRECTION_CLOCKWISE);
         }
